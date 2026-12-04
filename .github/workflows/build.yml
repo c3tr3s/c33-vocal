@@ -1,0 +1,54 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-dsp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pruebas del DSP
+        run: g++ -std=c++17 -O2 -o test_chain tests/test_chain.cpp && ./test_chain
+
+  windows:
+    needs: test-dsp
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Caché de JUCE
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: juce-9.0.6-${{ runner.os }}
+
+      - name: Configurar
+        run: cmake -B build -A x64
+
+      - name: Compilar VST3
+        run: cmake --build build --config Release --target C33Vocal_VST3 --parallel
+
+      - name: Empaquetar
+        shell: pwsh
+        run: Compress-Archive -Path "build/C33Vocal_artefacts/Release/VST3/C33 Vocal.vst3" -DestinationPath C33-Vocal-win64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: C33-Vocal-win64
+          path: C33-Vocal-win64.zip
+
+      - name: Publicar como release "latest"
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest C33-Vocal-win64.zip --prerelease \
+            --title "C33 Vocal (última versión)" \
+            --notes "Compilación automática del commit ${GITHUB_SHA::7}."
