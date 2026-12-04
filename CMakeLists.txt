@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(C33_VOCAL VERSION 0.1.0)
+project(C33_VOCAL VERSION 0.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,9 +31,13 @@ juce_add_plugin(C33Vocal
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE)
 
-target_sources(C33Vocal PRIVATE
+set(C33_SOURCES
     src/PluginProcessor.cpp
-    src/PluginEditor.cpp)
+    src/PluginEditor.cpp
+    src/ui/Components.cpp
+    src/ui/Visuals.cpp)
+
+target_sources(C33Vocal PRIVATE ${C33_SOURCES})
 
 target_include_directories(C33Vocal PRIVATE src)
 
@@ -62,7 +66,7 @@ endif()
 option(C33_BUILD_HOST_TEST "Compilar la prueba de host" OFF)
 if(C33_BUILD_HOST_TEST)
     juce_add_console_app(c33_host_test)
-    target_sources(c33_host_test PRIVATE tests/host_test.cpp src/PluginProcessor.cpp src/PluginEditor.cpp)
+    target_sources(c33_host_test PRIVATE tests/host_test.cpp ${C33_SOURCES})
     target_include_directories(c33_host_test PRIVATE src)
     target_compile_definitions(c33_host_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(c33_host_test PRIVATE juce::juce_audio_processors juce::juce_gui_basics

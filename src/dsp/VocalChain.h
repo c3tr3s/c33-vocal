@@ -6,11 +6,13 @@
 #include "Basics.h"
 #include "Dynamics.h"
 #include "Space.h"
+#include "Mapping.h"
 
 namespace c33
 {
 struct Params
 {
+    bool preOn = true, eqOn = true, dynOn = true;   // encendido por módulo
     // PREAMP
     float inputDb = 0.0f, tube = 0.0f, air = 0.0f; int airFreq = 1;    // 0: 8k, 1: 12k, 2: 16k
     // EQ
@@ -84,7 +86,7 @@ public:
             inPk = std::max (inPk, std::max (std::fabs (l), std::fabs (r)));
 
             // PREAMP: tube asimétrico (armónicos pares) mezclado en paralelo
-            if (tubeAmt > 0.001f)
+            if (p.preOn && tubeAmt > 0.001f)
             {
                 const float d = 1.0f + 2.5f * tubeAmt;
                 const float bias = 0.18f;
@@ -96,10 +98,10 @@ public:
             l = dc.process (l, 0); r = dc.process (r, 1);
 
             // HPF de 24 dB/oct
-            if (hpfOn) { l = hpf2.process (hpf1.process (l, 0), 0); r = hpf2.process (hpf1.process (r, 1), 1); }
+            if (p.eqOn && hpfOn) { l = hpf2.process (hpf1.process (l, 0), 0); r = hpf2.process (hpf1.process (r, 1), 1); }
 
             // Puerta
-            if (p.gateOn)
+            if (p.dynOn && p.gateOn)
             {
                 const float g = gate.process (std::max (std::fabs (l), std::fabs (r)));
                 gateMin = std::min (gateMin, g);
@@ -107,21 +109,24 @@ public:
             }
 
             // EQ
-            l = presF.process (bodyF.process (mudF.process (l, 0), 0), 0);
-            r = presF.process (bodyF.process (mudF.process (r, 1), 1), 1);
+            if (p.eqOn)
+            {
+                l = presF.process (bodyF.process (mudF.process (l, 0), 0), 0);
+                r = presF.process (bodyF.process (mudF.process (r, 1), 1), 1);
+            }
 
             // Compresor
-            if (compOn)
+            if (p.dynOn && compOn)
             {
                 const float g = comp.process (std::max (std::fabs (l), std::fabs (r)));
                 l *= g; r *= g;
             }
 
             // De-esser
-            deesser.process (l, r);
+            if (p.dynOn) deesser.process (l, r);
 
             // Tape: saturación suave + leve pérdida de agudos, en paralelo
-            if (tapeAmt > 0.001f)
+            if (p.dynOn && tapeAmt > 0.001f)
             {
                 const float d = 1.0f + 2.5f * tapeAmt;
                 const float wl = tapeLP.process (tapeSat.process (d * l, 0) / d, 0);
@@ -131,7 +136,7 @@ public:
             }
 
             // Aire
-            l = airF.process (l, 0); r = airF.process (r, 1);
+            if (p.eqOn) { l = airF.process (l, 0); r = airF.process (r, 1); }
 
             // FLAVOR
             if (flavorActive)
@@ -218,10 +223,10 @@ public:
         }
 
         meters.inPeak = inPk; meters.outPeak = outPk;
-        meters.compGr = compOn ? comp.grDb : 0.0f;
-        meters.deessGr = deesser.grDb;
+        meters.compGr = (p.dynOn && compOn) ? comp.grDb : 0.0f;
+        meters.deessGr = p.dynOn ? deesser.grDb : 0.0f;
         meters.limGr = p.limOn ? limiter.grDb : 0.0f;
-        meters.gateOpen = p.gateOn ? gateMin : 1.0f;
+        meters.gateOpen = (p.dynOn && p.gateOn) ? gateMin : 1.0f;
         meters.autoGainDb = gainToDb (agGain);
     }
 
@@ -239,8 +244,7 @@ private:
         hpfOn = p.hpf > 0;
         if (p.hpf != lastHpf)
         {
-            const double freqs[6] = { 0.0, 60.0, 80.0, 100.0, 120.0, 150.0 };
-            const double f = freqs[std::clamp (p.hpf, 0, 5)];
+            const double f = map::hpfHz (p.hpf);
             if (f > 0.0)
             {
                 hpf1.set (makeBiquad (FilterType::HighPass, sr, f, 0.5412));
@@ -250,22 +254,20 @@ private:
         }
 
         // EQ (ganancias suavizadas por bloque)
-        const float mudDb  = -8.0f * sMud.next (clamp01 (p.mud), n, sr);
-        const float bodyDb = 6.0f * sBody.next (std::clamp (p.body, -1.0f, 1.0f), n, sr);
-        const float pv = sPres.next (std::clamp (p.presence, -1.0f, 1.0f), n, sr);
-        const float presDb = pv >= 0.0f ? 8.0f * pv : 6.0f * pv;
-        mudF.set (makeBiquad (FilterType::Peak, sr, 340.0, 1.1, mudDb));
-        bodyF.set (makeBiquad (FilterType::LowShelf, sr, 190.0, 0.7071, bodyDb));
-        presF.set (makeBiquad (FilterType::Peak, sr, 3200.0, 0.9, presDb));
+        const float mudDb  = map::mudDb (sMud.next (clamp01 (p.mud), n, sr));
+        const float bodyDb = map::bodyDb (sBody.next (std::clamp (p.body, -1.0f, 1.0f), n, sr));
+        const float presDb = map::presDb (sPres.next (std::clamp (p.presence, -1.0f, 1.0f), n, sr));
+        mudF.set (makeBiquad (FilterType::Peak, sr, map::mudHz, map::mudQ, mudDb));
+        bodyF.set (makeBiquad (FilterType::LowShelf, sr, map::bodyHz, map::bodyQ, bodyDb));
+        presF.set (makeBiquad (FilterType::Peak, sr, map::presHz, map::presQ, presDb));
 
-        const float airDb = 9.0f * sAir.next (clamp01 (p.air), n, sr);
-        const double airFreqs[3] = { 8000.0, 12000.0, 16000.0 };
-        airF.set (makeBiquad (FilterType::HighShelf, sr, airFreqs[std::clamp (p.airFreq, 0, 2)], 0.6, airDb));
+        const float airDb = map::airDb (sAir.next (clamp01 (p.air), n, sr));
+        airF.set (makeBiquad (FilterType::HighShelf, sr, map::airHz (p.airFreq), map::airQ, airDb));
 
         // Compresor
         compOn = p.comp > 0.001f;
         const float a = clamp01 (p.comp);
-        comp.thr = -10.0f - 30.0f * a;
+        comp.thr = map::compThreshold (a);
         if (p.compMode == 1) { comp.ratio = 5.0f; comp.rmsMode = false; comp.setTimes (2.0f, 70.0f); }
         else                 { comp.ratio = 3.0f; comp.rmsMode = true;  comp.setTimes (8.0f, 140.0f); }
         comp.knee = 6.0f;

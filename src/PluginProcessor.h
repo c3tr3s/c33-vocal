@@ -4,8 +4,32 @@
 #include "dsp/Presets.h"
 #include <atomic>
 
+// Copia del audio para los visuales (escribe el hilo de audio, lee la interfaz)
+class AudioTap
+{
+public:
+    static constexpr int size = 8192;                 // potencia de 2
+    AudioTap() : data (new std::atomic<float>[size]) { for (int i = 0; i < size; ++i) data[i].store (0.0f); }
+    void push (const float* x, int n)
+    {
+        int w = writePos.load (std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i) { data[w].store (x[i], std::memory_order_relaxed); w = (w + 1) & (size - 1); }
+        writePos.store (w, std::memory_order_release);
+    }
+    // copia las últimas n muestras (n <= size)
+    void readLatest (float* out, int n) const
+    {
+        const int w = writePos.load (std::memory_order_acquire);
+        for (int i = 0; i < n; ++i) out[i] = data[(w - n + i) & (size - 1)].load (std::memory_order_relaxed);
+    }
+private:
+    std::unique_ptr<std::atomic<float>[]> data;
+    std::atomic<int> writePos { 0 };
+};
+
 namespace ParamID
 {
+    inline constexpr auto preOn = "preOn", eqOn = "eqOn", dynOn = "dynOn";
     // PREAMP
     inline constexpr auto input = "input", tube = "tube", air = "air", airFreq = "airFreq";
     // EQ
@@ -61,6 +85,9 @@ public:
     juce::AudioProcessorValueTreeState apvts;
 
     // Medidores para la interfaz (escritos en el hilo de audio)
+    AudioTap tapPre, tapPostL, tapPostR;
+    std::atomic<double> currentBpm { 120.0 };
+    std::atomic<float> meterGate { 1.0f };
     std::atomic<float> meterIn { 0.0f }, meterOut { 0.0f }, meterComp { 0.0f }, meterDeess { 0.0f },
                        meterLim { 0.0f }, meterAuto { 0.0f };
 

@@ -1,6 +1,7 @@
 // C33 Vocal — espacio: reverb FDN, delay sincronizado y doblador estéreo
 #pragma once
 #include "Basics.h"
+#include "Mapping.h"
 #include <array>
 
 namespace c33
@@ -74,11 +75,9 @@ struct Reverb
     {
         dirty = false;
         const float scale[3] = { 0.55f, 0.8f, 1.35f };
-        const float rtMin[3] = { 0.35f, 0.8f, 1.3f }, rtMax[3] = { 1.3f, 2.6f, 4.2f };
-        const float preMs[3] = { 8.0f, 18.0f, 32.0f };
         const int t = std::clamp (type, 0, 2);
-        const float rt60 = rtMin[t] + (rtMax[t] - rtMin[t]) * size;
-        preDelaySamples = (float) (preMs[t] * 0.001 * sr);
+        const float rt60 = map::reverbRt60 (t, size);
+        preDelaySamples = (float) (map::reverbPredelayMs (t) * 0.001 * sr);
 
         // tono: oscuro (2.5 kHz) a brillante (12 kHz) en el amortiguamiento interno
         const float dampHz = 2500.0f * std::pow (4.8f, tone);
@@ -154,9 +153,7 @@ struct TempoDelay
     void setParams (double bpm, int division, float fb, float newTone, bool pp)
     {
         // 0: 1/4, 1: 1/8, 2: 1/8 con puntillo, 3: 1/16, 4: 1/4 con puntillo, 5: 1/2
-        const double beats[6] = { 1.0, 0.5, 0.75, 0.25, 1.5, 2.0 };
-        bpm = std::clamp (bpm > 1.0 ? bpm : 120.0, 40.0, 300.0);
-        const double secs = std::min (beats[std::clamp (division, 0, 5)] * 60.0 / bpm, 2.0);
+        const double secs = map::delaySeconds (bpm, division);
         timeSamples = (float) (secs * sr);
         feedback = std::clamp (fb, 0.0f, 0.92f);
         pingPong = pp;

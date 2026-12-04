@@ -1,5 +1,8 @@
 // Prueba del plugin real (procesador + interfaz) sin DAW
 #include "../src/PluginProcessor.h"
+#include "../src/PluginEditor.h"
+#include "../src/dsp/Basics.h"
+#include <random>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cstdio>
 
@@ -49,18 +52,48 @@ int main (int argc, char** argv)
     std::printf ("bypass: impulso en la posición de latencia = %.3f\n", at);
     if (std::fabs (at - 0.5f) > 1e-4f) { ++failures; std::printf ("  FALLO en bypass\n"); }
 
-    // Interfaz: captura a PNG
+    // Interfaz: una captura por módulo, con voz sintética sonando
     {
-        std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorAndMakeActive());
+        if (auto* bp = proc->getBypassParameter()) bp->setValueNotifyingHost (0.0f);
         proc->setCurrentProgram (0);
-        p->meterIn = 0.4f; p->meterOut = 0.6f; p->meterComp = 4.2f; p->meterDeess = 2.1f; p->meterAuto = 2.8f;
-        for (int k = 0; k < 20; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
-        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.5f);
-        juce::File out (argc > 1 ? argv[1] : "ui.png");
-        out.deleteFile();
-        juce::FileOutputStream fos (out);
-        juce::PNGImageFormat png; png.writeImageToStream (img, fos);
-        std::printf ("interfaz %dx%d guardada en %s\n", ed->getWidth(), ed->getHeight(), out.getFullPathName().toRawUTF8());
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorAndMakeActive());
+        auto* editor = dynamic_cast<C33VocalEditor*> (ed.get());
+        juce::File dir (argc > 1 ? argv[1] : ".");
+        std::mt19937 rng (3); std::normal_distribution<float> nd (0.0f, 1.0f);
+        c33::Biquad f1, f2, f3, sh;
+        f1.set (c33::makeBiquad (c33::FilterType::BandPass, 48000, 700, 4));
+        f2.set (c33::makeBiquad (c33::FilterType::BandPass, 48000, 1200, 5));
+        f3.set (c33::makeBiquad (c33::FilterType::BandPass, 48000, 2600, 6));
+        sh.set (c33::makeBiquad (c33::FilterType::HighPass, 48000, 5500, 0.7));
+        double phase = 0, t = 0;
+        auto feed = [&] (int n)
+        {
+            buf.setSize (2, n);
+            for (int i = 0; i < n; ++i, t += 1.0 / 48000.0)
+            {
+                const double f0 = 170 + 25 * std::sin (2 * 3.14159 * 0.5 * t);
+                phase += f0 / 48000.0; if (phase >= 1) phase -= 1;
+                const float pulse = (float) (phase < 0.4 ? std::sin (3.14159 * phase / 0.4) : 0.0) - 0.25f;
+                const double syl = std::fmod (t, 0.5);
+                float env = (float) (syl < 0.32 ? std::sin (3.14159 * syl / 0.32) : 0.0) * (float) (0.6 + 0.4 * std::sin (2 * 3.14159 * 0.3 * t));
+                float s = (syl > 0.36 && syl < 0.44) ? sh.process (nd (rng), 0) * 0.15f : 0.0f;
+                const float v = 0.35f * env * (f1.process (pulse, 0) + 0.6f * f2.process (pulse, 0) + 0.35f * f3.process (pulse, 0)) + s;
+                buf.setSample (0, i, v); buf.setSample (1, i, v);
+            }
+            proc->processBlock (buf, midi);
+        };
+        const char* names[] = { "preamp", "eq", "dyn", "space", "flavor", "salida" };
+        for (int m = 0; m < 6; ++m)
+        {
+            editor->showModule (m);
+            for (int k = 0; k < 90; ++k) { feed (1600); juce::MessageManager::getInstance()->runDispatchLoopUntil (34); }
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            auto out = dir.getChildFile (juce::String ("ui_") + names[m] + ".png");
+            out.deleteFile();
+            juce::FileOutputStream fos (out);
+            juce::PNGImageFormat png; png.writeImageToStream (img, fos);
+        }
+        std::printf ("capturas de la interfaz en %s\n", dir.getFullPathName().toRawUTF8());
     }
     std::printf (failures == 0 ? "HOST OK\n" : "%d FALLOS\n", failures);
     return failures;

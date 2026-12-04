@@ -48,6 +48,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout C33VocalProcessor::createLay
     auto v = [] (const char* id) { return juce::ParameterID { id, 1 }; };
     auto U = [] (const char* t) { return juce::String::fromUTF8 (t); };
 
+    l.add (std::make_unique<APB> (v (preOn), "Preamp on", d.preOn));
+    l.add (std::make_unique<APB> (v (eqOn), "EQ on", d.eqOn));
+    l.add (std::make_unique<APB> (v (dynOn), "Dyn on", d.dynOn));
     // PREAMP
     l.add (std::make_unique<APF> (v (input), "Entrada", NormalisableRange<float> (-24.0f, 24.0f, 0.1f), d.inputDb, dbAttr()));
     l.add (std::make_unique<APF> (v (tube), "Tube", NormalisableRange<float> (0.0f, 1.0f), d.tube, pctAttr()));
@@ -127,6 +130,7 @@ c33::Params C33VocalProcessor::readParams() const
 {
     using namespace ParamID;
     c33::Params p;
+    p.preOn = getB (apvts, preOn); p.eqOn = getB (apvts, eqOn); p.dynOn = getB (apvts, dynOn);
     p.inputDb = getF (apvts, input); p.tube = getF (apvts, tube); p.air = getF (apvts, air); p.airFreq = getI (apvts, airFreq);
     p.hpf = getI (apvts, hpf); p.mud = getF (apvts, mud); p.body = getF (apvts, body); p.presence = getF (apvts, presence);
     p.comp = getF (apvts, comp); p.compMode = getI (apvts, compMode); p.deess = getF (apvts, deess); p.deessFreq = getF (apvts, deessFreq);
@@ -159,6 +163,7 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         if (auto pos = ph->getPosition())
             if (auto b = pos->getBpm())
                 bpm = *b;
+    currentBpm.store (bpm);
 
     const auto params = readParams();
     const bool bypassed = bypassParam != nullptr && bypassParam->get();
@@ -170,6 +175,10 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         const int len = std::min (kMaxChunk, n - start);
         auto* L = buffer.getWritePointer (0, start);
         auto* R = buffer.getWritePointer (1, start);
+
+        // Visuales: entrada (mono)
+        for (int i = 0; i < len; ++i) dryL[(size_t) i] = 0.5f * (L[i] + R[i]);
+        tapPre.push (dryL.data(), len);
 
         // Señal seca retrasada lo mismo que la cadena (bypass sin saltos)
         for (int i = 0; i < len; ++i)
@@ -188,6 +197,8 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             L[i] = dryL[(size_t) i] + w * (L[i] - dryL[(size_t) i]);
             R[i] = dryR[(size_t) i] + w * (R[i] - dryR[(size_t) i]);
         }
+        tapPostL.push (L, len);
+        tapPostR.push (R, len);
     }
 
     const auto& m = chain.getMeters();
@@ -198,6 +209,7 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     meterDeess.store (m.deessGr);
     meterLim.store (m.limGr);
     meterAuto.store (m.autoGainDb);
+    meterGate.store (m.gateOpen);
 }
 
 //==============================================================================
@@ -209,6 +221,7 @@ void C33VocalProcessor::applyPreset (const c33::Params& p)
         if (auto* param = apvts.getParameter (id))
             param->setValueNotifyingHost (param->convertTo0to1 (value));
     };
+    set (preOn, p.preOn ? 1.0f : 0.0f); set (eqOn, p.eqOn ? 1.0f : 0.0f); set (dynOn, p.dynOn ? 1.0f : 0.0f);
     set (input, p.inputDb); set (tube, p.tube); set (air, p.air); set (airFreq, (float) p.airFreq);
     set (hpf, (float) p.hpf); set (mud, p.mud); set (body, p.body); set (presence, p.presence);
     set (comp, p.comp); set (compMode, (float) p.compMode); set (deess, p.deess); set (deessFreq, p.deessFreq);
