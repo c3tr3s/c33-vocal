@@ -1,5 +1,5 @@
 // C33 Vocal — presets de fábrica.
-// v0.3: ajustados con el análisis de la cadena de C33 (más brillo arriba, ~6 dB de control
+// v0.3/0.4: ajustados con el análisis de la cadena de C33 (más brillo arriba, ~6 dB de control
 // de dinámica, cola de reverb de ~2.3 s, sin doblador por defecto).
 #pragma once
 #include "VocalChain.h"
@@ -22,7 +22,7 @@ inline std::vector<Preset> factoryPresets()
     lead.iron = 0.25f;
     lead.comp = 0.35f; lead.compMode = 0; lead.ratio = 3.0f; lead.attackMs = 10.0f; lead.releaseMs = 120.0f; lead.parallel = 0.3f;
     lead.deess = 0.3f; lead.deessFreq = 6500.0f; lead.tape = 0.15f;
-    lead.revOn = true; lead.revType = 1; lead.revSend = 0.38f; lead.revSize = 0.8f; lead.revTone = 0.5f; lead.revDuck = 0.5f;
+    lead.revOn = true; lead.revType = 1; lead.revSend = 0.3f; lead.revSize = 0.8f; lead.revTone = 0.5f; lead.revDuck = 0.5f;
     lead.dlyOn = true; lead.dlyDiv = 0; lead.dlySend = 0.3f; lead.dlyFb = 0.25f; lead.dlyTone = 0.45f; lead.dlyDuck = 0.7f;
     list.push_back ({ "Lead", lead });
 
@@ -38,7 +38,7 @@ inline std::vector<Preset> factoryPresets()
     { Params p = lead;   // Coros: anchos, suaves, detrás
         p.hpf = 4; p.eq = EQ { 0, 0, 0, -2.0f, -1.0f, 0, 0, 1.0f, 3.0f, 6.0f };
         p.comp = 0.45f; p.parallel = 0.0f; p.deess = 0.45f; p.width = 0.8f;
-        p.revType = 2; p.revSend = 0.55f; p.revSize = 0.6f; p.revTone = 0.4f; p.revDuck = 0.2f;
+        p.revType = 2; p.revSend = 0.42f; p.revSize = 0.6f; p.revTone = 0.4f; p.revDuck = 0.2f;
         p.dlyDiv = 4; p.dlySend = 0.3f; p.dlyPing = true;
         p.outputDb = -4.0f;
         list.push_back ({ "Coros", p }); }
@@ -48,21 +48,13 @@ inline std::vector<Preset> factoryPresets()
         p.comp = 0.45f; p.compMode = 1; p.ratio = 4.0f; p.attackMs = 5.0f; p.releaseMs = 90.0f; p.parallel = 0.45f;
         p.tape = 0.35f; p.revSize = 0.7f; p.revTone = 0.35f;
         p.dlyDiv = 2; p.dlySend = 0.35f; p.dlyFb = 0.35f; p.dlyTone = 0.35f; p.dlyPing = true;
-        p.throwOn = true; p.throwType = 0; p.throwAmount = 0.5f;
         list.push_back ({ "C33 Sound", p }); }
 
-    { Params p = lead;   // Intro con pre-reverb
-        p.preRevOn = true; p.preRevAmount = 0.6f; p.preRevLength = 2; p.preRevTone = 0.45f;
-        p.revType = 2; p.revSend = 0.45f; p.revSize = 0.7f;
-        list.push_back ({ "Pre-reverb intro", p }); }
-
-    { Params p = lead;   // Throw de delay al acabar cada frase
-        p.dlyOn = false; p.throwOn = true; p.throwType = 0; p.throwAmount = 0.6f; p.throwSens = 0.5f; p.dlyFb = 0.35f;
-        list.push_back ({ "Throw delay", p }); }
-
-    { Params p = lead;   // Throw de reverb espacial al acabar cada frase
-        p.revSend = 0.2f; p.throwOn = true; p.throwType = 1; p.throwAmount = 0.6f; p.throwSens = 0.5f;
-        list.push_back ({ "Throw reverb", p }); }
+    { Params p = lead;   // ROA espacial: reverb enorme y oscura que florece en los huecos
+        p.revType = 3; p.revSend = 0.55f; p.revSize = 0.65f; p.revTone = 0.35f;
+        p.revLowCut = 350.0f; p.revHighCut = 7000.0f; p.revDuck = 0.85f; p.duckRelease = 600.0f;
+        p.dlyOn = true; p.dlyDiv = 1; p.dlySend = 0.3f; p.dlyFb = 0.15f; p.dlyTone = 0.4f; p.dlyDuck = 0.6f; p.dlyPing = true; p.dlyToRev = 0.45f;
+        list.push_back ({ "ROA espacial", p }); }
 
     { Params p;          // Teléfono / radio
         p.hpf = 5; p.comp = 0.5f; p.compMode = 1; p.ratio = 4.0f; p.attackMs = 3.0f; p.releaseMs = 80.0f;

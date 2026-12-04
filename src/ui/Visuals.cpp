@@ -464,13 +464,13 @@ void ReverbShape::paint (juce::Graphics& g)
     const float send = param (ParamID::revSend);
     const float tone = param (ParamID::revTone);
     const float duck = param (ParamID::revDuck);
-    const float maxT = 5.0f;
+    const float maxT = type == 3 ? 8.0f : 5.0f;
 
     auto xT = [&] (float t) { return area.getX() + area.getWidth() * t / maxT; };
     g.setColour (col::grid);
-    for (int s = 1; s < 5; ++s) g.drawVerticalLine ((int) xT ((float) s), area.getY(), area.getBottom());
+    for (int s = 1; s < (int) maxT; ++s) g.drawVerticalLine ((int) xT ((float) s), area.getY(), area.getBottom());
     g.setFont (font (10.0f));
-    for (int s = 0; s <= 5; ++s)
+    for (int s = 0; s <= (int) maxT; ++s)
         drawLabel (g, juce::String (s) + " s", { xT ((float) s) - 14, axis.getY(), 28, 14 }, col::textDim, 10.0f);
 
     // la voz (bloque) y la cola
@@ -720,121 +720,6 @@ void BigMeter::paint (juce::Graphics& g)
     else
         msg = utf8 ("Pico ") + juce::String (hold, 1) + " dB";
     drawLabel (g, msg, top, (kind == Kind::Input && hold >= -12.0f && hold <= -4.0f) ? col::flavor : col::text, 13.0f, juce::Justification::centredLeft);
-}
-
-void VocalFxDiagram::update()
-{
-    const int c = proc.throwCount.load();
-    if (lastCount >= 0 && c != lastCount) flash = 1.0f;
-    lastCount = c;
-    flash = std::max (0.0f, flash - 0.04f);
-    repaint();
-}
-
-void VocalFxDiagram::paint (juce::Graphics& g)
-{
-    const bool pre = kind == Kind::PreReverb;
-    const auto accent = pre ? juce::Colour (0xff4fd6c8) : juce::Colour (0xffff9f43);
-    drawFrame (g, accent);
-    auto area = getLocalBounds().toFloat().reduced (14.0f, 10.0f);
-    auto top = area.removeFromTop (18);
-    auto bottom = area.removeFromBottom (18);
-    const bool on = paramB (pre ? ParamID::preRevOn : ParamID::throwOn);
-    const auto c = on ? accent : col::textDim;
-    const float base = area.getBottom() - 4.0f;
-    const float h = area.getHeight() - 12.0f;
-
-    // dos frases de voz
-    auto phrase = [&] (float x0, float x1)
-    {
-        juce::Path pth;
-        pth.startNewSubPath (x0, base);
-        for (int i = 0; i <= 40; ++i)
-        {
-            const float t = (float) i / 40.0f;
-            const float amp = 0.55f + 0.35f * std::sin (t * 19.0f) * std::sin (t * 3.0f);
-            pth.lineTo (x0 + (x1 - x0) * t, base - h * 0.75f * amp * std::min (1.0f, std::min (t, 1.0f - t) * 12.0f));
-        }
-        pth.lineTo (x1, base); pth.closeSubPath();
-        g.setColour (col::text.withAlpha (0.85f));
-        g.fillPath (pth);
-    };
-    const float w = area.getWidth();
-    const float p1a = area.getX() + w * 0.30f, p1b = area.getX() + w * 0.52f;
-    const float p2a = area.getX() + w * 0.75f, p2b = area.getX() + w * 0.95f;
-
-    if (pre)
-    {
-        const int len = paramI (ParamID::preRevLength);
-        const float amount = param (ParamID::preRevAmount);
-        const float span = w * (0.10f + 0.08f * (float) len);
-        for (float start : { p1a, p2a })
-        {
-            juce::Path swell;
-            swell.startNewSubPath (start - span * 1.6f, base);
-            for (int i = 0; i <= 60; ++i)
-            {
-                const float t = (float) i / 60.0f;
-                const float x = start - span * 1.6f * (1.0f - t);
-                swell.lineTo (x, base - h * (0.2f + 0.7f * amount) * std::pow (t, 3.0f));
-            }
-            swell.lineTo (start, base); swell.closeSubPath();
-            juce::ColourGradient grad (c.withAlpha (0.05f), start - span * 1.6f, 0, c.withAlpha (0.7f), start, 0, false);
-            g.setGradientFill (grad); g.fillPath (swell);
-        }
-        phrase (p1a, p1b); phrase (p2a, p2b);
-        drawLabel (g, utf8 ("La reverb crece al revés y desemboca en la frase"), top, col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
-        drawLabel (g, utf8 ("Añade 1 s de latencia (FL la compensa): úsalo al mezclar, no al grabar"), bottom,
-                   on ? accent : col::textDim, 11.0f, juce::Justification::centredLeft);
-    }
-    else
-    {
-        const int type = paramI (ParamID::throwType);
-        const float amount = param (ParamID::throwAmount);
-        phrase (area.getX() + w * 0.05f, p1b);
-        // final de frase marcado
-        g.setColour (c);
-        g.drawVerticalLine ((int) p1b, area.getY() + 4, base);
-        drawLabel (g, "fin de frase", { p1b - 40, area.getY(), 80, 14 }, c, 10.5f);
-        if (type == 1 || type == 2)
-        {
-            juce::Path cloud;
-            cloud.startNewSubPath (p1b + 10, base);
-            for (int i = 0; i <= 60; ++i)
-            {
-                const float t = (float) i / 60.0f;
-                cloud.lineTo (p1b + 10 + (area.getRight() - p1b - 10) * t, base - h * (0.25f + 0.6f * amount) * std::exp (-3.0f * t) * std::min (1.0f, t * 12.0f));
-            }
-            cloud.lineTo (area.getRight(), base); cloud.closeSubPath();
-            g.setColour (c.withAlpha (0.35f)); g.fillPath (cloud);
-        }
-        if (type == 0 || type == 2)
-        {
-            float a = 0.85f;
-            for (int k = 0; k < 6; ++k)
-            {
-                const float x = p1b + (area.getRight() - p1b) * (0.12f + 0.15f * (float) k);
-                const float hh = h * (0.2f + 0.6f * amount) * a;
-                g.setColour (c);
-                g.fillRoundedRectangle (x - 4, base - hh, 8, hh, 3.0f);
-                a *= 0.7f;
-            }
-        }
-        // indicador en directo
-        const bool phraseNow = proc.phraseActive.load();
-        auto led = juce::Rectangle<float> (area.getRight() - 150, area.getY() + 2, 150, 18);
-        g.setColour (phraseNow ? col::flavor : col::track);
-        g.fillEllipse (led.getX(), led.getY() + 4, 10, 10);
-        drawLabel (g, phraseNow ? utf8 ("Frase sonando") : utf8 ("Esperando frase"), led.withTrimmedLeft (16), col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
-        if (flash > 0.0f)
-        {
-            g.setColour (accent.withAlpha (flash));
-            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), 10.0f, 3.0f);
-            drawLabel (g, "THROW", { area.getRight() - 90, area.getY() + 24, 90, 20 }, accent.withAlpha (flash), 15.0f);
-        }
-        drawLabel (g, utf8 ("Al acabar cada frase, la última palabra se va al eco o a la reverb"), top, col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
-        drawLabel (g, utf8 ("Usa el tiempo y las repeticiones del DELAY de SPACE"), bottom, col::textDim, 11.0f, juce::Justification::centredLeft);
-    }
 }
 
 void TubeCurve::paint (juce::Graphics& g)

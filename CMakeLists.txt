@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(C33_VOCAL VERSION 0.3.0)
+project(C33_VOCAL VERSION 0.4.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,7 +35,8 @@ set(C33_SOURCES
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
     src/ui/Components.cpp
-    src/ui/Visuals.cpp)
+    src/ui/Visuals.cpp
+    src/ui/Studio.cpp)
 
 target_sources(C33Vocal PRIVATE ${C33_SOURCES})
 

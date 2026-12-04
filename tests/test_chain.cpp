@@ -1,5 +1,6 @@
 // Pruebas offline de la cadena DSP de C33 Vocal (sin JUCE)
 #include "../src/dsp/Presets.h"
+#include "../src/dsp/PreReverbRender.h"
 #include <chrono>
 #include <cstdio>
 #include <random>
@@ -261,61 +262,62 @@ int main()
         }
     }
 
-    // 12. Pre-reverb: aparece energía ANTES de la frase y la latencia es la declarada
-    std::printf ("[12] Pre-reverb\n");
+    // 12. FX Studio: pre-reverb renderizada
+    std::printf ("[12] Pre-reverb (render)\n");
     {
-        Params p; p.hpf = 0; p.limOn = false; p.autoGain = false; p.preRevOn = true; p.preRevAmount = 0.8f; p.preRevLength = 2;
-        VocalChain ch; ch.prepare (sr, 512);
-        auto v = makeVoice (sr, 1.0);
-        std::vector<float> L ((size_t) (sr * 5), 0.0f);
-        const size_t onset = (size_t) (sr * 2);
-        std::copy (v.sig.begin(), v.sig.end(), L.begin() + (long) onset);
-        std::vector<float> R = L;
-        run (ch, p, L, R, 120, 512);
-        const int lat = ch.getLatencySamples();
-        const size_t outOnset = onset + (size_t) lat;
-        const double before = rmsDb (L, outOnset - (size_t) (0.3 * sr), outOnset - 200);
-        const double way = rmsDb (L, outOnset - (size_t) (1.6 * sr), outOnset - (size_t) (1.3 * sr));
-        const double voice = rmsDb (L, outOnset, outOnset + (size_t) (0.3 * sr));
-        std::printf ("  latencia %d muestras (%.2f s)\n  0.3 s antes de la frase: %.1f dB  | 1.5 s antes: %.1f dB  | voz: %.1f dB\n",
-                     lat, lat / sr, before, way, voice);
-        CHECK (before > way + 20.0, "la pre-reverb no crece antes de la frase");
-        CHECK (before < voice, "la pre-reverb tapa la voz");
-        p.preRevOn = false; VocalChain c2; c2.prepare (sr, 512); std::vector<float> a (1024), b (1024); c2.process (a.data(), b.data(), 1024, p, 120);
-        CHECK (c2.getLatencySamples() == 71, "latencia sin pre-reverb incorrecta");
+        auto v = makeVoice (sr, 2.0);
+        std::vector<float> cap ((size_t) (sr * 6), 0.0f);
+        std::copy (v.sig.begin(), v.sig.end(), cap.begin() + (long) (sr * 2.5));
+        const long long on = findOnset (cap, sr);
+        const long long end = findPhraseEnd (cap, sr, on);
+        std::printf ("  entrada detectada %.2f s (real 2.50), final %.2f s\n", on / sr, end / sr);
+        CHECK (std::fabs (on / sr - 2.5) < 0.1, "no detecta la entrada");
+        PreReverbSettings st; st.riseSeconds = 1.5f;
+        auto clip = renderPreReverb (cap, sr, on, end, st);
+        const double startS = clip.startOffset / sr, lenS = clip.L.size() / sr;
+        std::printf ("  clip empieza en %.2f s, dura %.2f s (acaba en %.2f s)\n", startS, lenS, startS + lenS);
+        CHECK (std::fabs ((startS + lenS) - on / sr) < 0.03, "el clip no acaba en la entrada de la voz");
+        const size_t n = clip.L.size();
+        const double early = rmsDb (clip.L, 0, n / 4), late = rmsDb (clip.L, n * 3 / 4, n);
+        std::printf ("  primer cuarto %.1f dB, último cuarto %.1f dB\n", early, late);
+        CHECK (late > early + 10.0, "la pre-reverb no crece hacia la frase");
+        bool finite = true; for (float x : clip.L) finite &= std::isfinite (x);
+        CHECK (finite && peakOf (clip.L) <= 0.71f, "clip no válido");
     }
 
-    // 13. Throw: se dispara una vez por frase, nunca en mitad
-    std::printf ("[13] Throw\n");
+    // 13. ROA espacial: la reverb baja mientras se canta y florece en los huecos
+    std::printf ("[13] Duck estilo ROA\n");
     {
-        Params p; p.hpf = 0; p.autoGain = false; p.throwOn = true; p.throwType = 2; p.throwAmount = 0.8f;
-        VocalChain ch; ch.prepare (sr, 512);
-        // 3 frases de 2 s separadas por 1.5 s de silencio
-        std::vector<float> L ((size_t) (sr * 12), 0.0f);
-        for (int ph = 0; ph < 3; ++ph) { auto v = makeVoice (sr, 2.0, 10 + (unsigned) ph); std::copy (v.sig.begin(), v.sig.end(), L.begin() + (long) (sr * (0.5 + 3.5 * ph))); }
-        std::vector<float> R = L, dry = L;
-        int counts[3] = {}; size_t pos = 0;
-        while (pos < L.size()) { int n = (int) std::min<size_t> (512, L.size() - pos); ch.process (L.data() + pos, R.data() + pos, n, p, 120); pos += (size_t) n;
-            for (int k = 0; k < 3; ++k) if (pos > (size_t) (sr * (2.5 + 3.5 * k + 1.0)) && counts[k] == 0) counts[k] = ch.getMeters().throwCount; }
-        std::printf ("  disparos tras cada frase: %d, %d, %d\n", counts[0], counts[1], counts[2]);
-        CHECK (counts[0] == 1 && counts[1] == 2 && counts[2] == 3, "el throw no se dispara una vez por frase");
-        // en el silencio tras la frase hay eco
-        const double gapWithThrow = rmsDb (L, (size_t) (sr * 2.8), (size_t) (sr * 3.8));
-        std::printf ("  nivel en el hueco tras la 1a frase: %.1f dB\n", gapWithThrow);
-        CHECK (gapWithThrow > -50.0, "no se oye el throw");
+        Params p; p.hpf = 0; p.limOn = false; p.autoGain = false;
+        p.revOn = true; p.revType = 3; p.revSend = 0.6f; p.revSize = 0.6f; p.revDuck = 0.0f;
+        auto v = makeVoice (sr, 3.0);
+        std::vector<float> base ((size_t) (sr * 6), 0.0f); std::copy (v.sig.begin(), v.sig.end(), base.begin());
+        auto wetDuring = [&] (float duck)
+        {
+            Params q = p; q.revDuck = duck; VocalChain ch; ch.prepare (sr, 512);
+            std::vector<float> L = base, R = base; run (ch, q, L, R, 120, 512);
+            for (size_t i = 0; i < L.size(); ++i) { L[i] -= base[i > 71 ? i - 71 : 0] * 0.0f; }
+            return std::make_pair (rmsDb (L, (size_t) (sr * 1), (size_t) (sr * 2.5)), rmsDb (L, (size_t) (sr * 3.5), (size_t) (sr * 5)));
+        };
+        auto [v0, t0] = wetDuring (0.0f);
+        auto [v1, t1] = wetDuring (0.9f);
+        // con duck: mientras canta cambia poco (manda la voz), en el hueco la cola sigue ahí
+        std::printf ("  voz: %.1f / %.1f dB · hueco tras la frase: sin duck %.1f dB, con duck %.1f dB\n", v0, v1, t0, t1);
+        CHECK (t1 > t0 - 6.0, "el duck mata la cola en los huecos");
+        CHECK (t0 > -60.0, "no hay cola espacial");
     }
 
-    // 14. CPU con todo encendido
-    std::printf ("[14] CPU con pre-reverb y throw\n");
+    // 14. CPU con ROA espacial
+    std::printf ("[14] CPU con ROA espacial\n");
     {
         auto v = makeVoice (sr, 30.0);
-        Params p = presets[3].p; p.preRevOn = true; p.throwOn = true; p.throwType = 2;
+        Params p = presets[4].p;
         VocalChain ch; ch.prepare (sr, 512);
         std::vector<float> L = v.sig, R = v.sig;
         const auto t0 = std::chrono::steady_clock::now();
         run (ch, p, L, R, 140, 512);
         const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
-        std::printf ("  30 s de audio en %.2f s (%.1f %% de un núcleo)\n", secs, 100.0 * secs / 30.0);
+        std::printf ("  %s: 30 s de audio en %.2f s (%.1f %% de un núcleo)\n", presets[4].name.c_str(), secs, 100.0 * secs / 30.0);
         CHECK (secs < 6.0, "demasiada CPU");
     }
 

@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/Studio.h"
 
 using namespace c33ui;
 namespace P = ParamID;
@@ -175,15 +176,18 @@ class SpaceView final : public ModuleView
 {
 public:
     explicit SpaceView (C33VocalProcessor& p)
-        : ModuleView (p, "SPACE", "Pone la voz en una sala y le añade ecos al tempo. Duck: se apartan mientras cantas.", col::space)
+        : ModuleView (p, "SPACE", "Reverb y eco al tempo. Duck: se apartan mientras cantas y florecen en los huecos (estilo ROA).", col::space)
     {
         revShape = add<ReverbShape> (proc);
         revOn = add<Toggle> (proc.apvts, P::revOn, "Reverb", "Activa la reverb.", col::space);
-        revType = add<Segmented> (proc.apvts, P::revType, "Room: corta. Plate: brillante, clásica en voces. Hall: grande.", col::space);
+        revType = add<Segmented> (proc.apvts, P::revType, "Room: corta. Plate: brillante. Hall: grande. Espacial: enorme y envolvente (ROA).", col::space);
         revSend = add<Knob> (proc.apvts, P::revSend, "Cantidad", "Cuánta reverb.", col::space);
         revSize = add<Knob> (proc.apvts, P::revSize, "Tamaño", "Duración de la cola.", col::space);
-        revTone = add<Knob> (proc.apvts, P::revTone, "Tono", "Oscura o brillante.", col::space);
-        revDuck = add<Knob> (proc.apvts, P::revDuck, "Duck", "Baja la reverb mientras cantas y la sube en los huecos.", col::space);
+        revTone = add<Knob> (proc.apvts, P::revTone, "Tono", "Oscura (los agudos se apagan antes) o brillante.", col::space);
+        revLow = add<Knob> (proc.apvts, P::revLowCut, "Low cut", "Quita graves solo de la reverb para que no embarre.", col::space);
+        revHigh = add<Knob> (proc.apvts, P::revHighCut, "High cut", "Quita agudos solo de la reverb: más oscura y lejana.", col::space);
+        revDuck = add<Knob> (proc.apvts, P::revDuck, "Duck", "Cuánto baja la reverb mientras cantas (sidechain de la voz).", col::space);
+        duckRel = add<Knob> (proc.apvts, P::duckRelease, "Vuelta", "Lo que tarda la reverb en volver a subir al callarte.", col::space);
 
         dlyTaps = add<DelayTaps> (proc);
         dlyOn = add<Toggle> (proc.apvts, P::dlyOn, "Delay", "Activa el eco, sincronizado al BPM del proyecto.", col::space);
@@ -193,27 +197,33 @@ public:
         dlyFb = add<Knob> (proc.apvts, P::dlyFb, "Repetic.", "Cuántas veces se repite.", col::space);
         dlyTone = add<Knob> (proc.apvts, P::dlyTone, "Tono", "Ecos oscuros (tipo cinta) o brillantes.", col::space);
         dlyDuck = add<Knob> (proc.apvts, P::dlyDuck, "Duck", "Baja el eco mientras cantas.", col::space);
+        dlyToRev = add<Knob> (proc.apvts, P::dlyToRev, "A reverb", "Manda los ecos a la reverb: más profundidad y sensación de coro.", col::space);
     }
 private:
     void layout (juce::Rectangle<int> b) override
     {
-        auto left = b.removeFromLeft (b.getWidth() / 2 - 8);
+        auto left = b.removeFromLeft (b.getWidth() * 3 / 5 - 8);
         b.removeFromLeft (16);
         auto right = b;
+        const int kw = 84;
 
-        auto half = [&] (juce::Rectangle<int> r, Visual* vis, std::initializer_list<std::pair<juce::Component*, int>> bar,
-                         Knob* k1, Knob* k2, Knob* k3, Knob* k4)
-        {
-            vis->setBounds (r.removeFromTop (r.getHeight() - 190));
-            r.removeFromTop (10);
-            row (r.removeFromTop (40), bar, 10);
-            row (r, { { k1, kKnobW - 8 }, { k2, kKnobW - 8 }, { k3, kKnobW - 8 }, { k4, kKnobW - 8 } }, 8);
-        };
-        half (left, revShape, { { revOn, 120 }, { revType, 250 } }, revSend, revSize, revTone, revDuck);
-        half (right, dlyTaps, { { dlyOn, 108 }, { dlyDiv, 250 }, { dlyPing, 130 } }, dlySend, dlyFb, dlyTone, dlyDuck);
+        revShape->setBounds (left.removeFromTop (left.getHeight() - 186));
+        left.removeFromTop (10);
+        row (left.removeFromTop (40), { { revOn, 120 }, { revType, 380 } }, 12);
+        row (left, { { revSend, kw }, { revSize, kw }, { revTone, kw }, { revLow, kw }, { revHigh, kw }, { revDuck, kw }, { duckRel, kw } }, 2);
+
+        dlyTaps->setBounds (right.removeFromTop (right.getHeight() - 186));
+        right.removeFromTop (10);
+        auto bar = right.removeFromTop (40);
+        dlyOn->setBounds (bar.removeFromLeft (100).reduced (0, 2));
+        bar.removeFromLeft (6);
+        dlyPing->setBounds (bar.removeFromRight (124).reduced (0, 2));
+        bar.removeFromRight (6);
+        dlyDiv->setBounds (bar.reduced (0, 2));
+        row (right, { { dlySend, kw }, { dlyFb, kw }, { dlyTone, kw }, { dlyDuck, kw }, { dlyToRev, kw } }, 0);
     }
-    ReverbShape* revShape; Toggle* revOn; Segmented* revType; Knob* revSend; Knob* revSize; Knob* revTone; Knob* revDuck;
-    DelayTaps* dlyTaps; Toggle* dlyOn; Toggle* dlyPing; Segmented* dlyDiv; Knob* dlySend; Knob* dlyFb; Knob* dlyTone; Knob* dlyDuck;
+    ReverbShape* revShape; Toggle* revOn; Segmented* revType; Knob* revSend; Knob* revSize; Knob* revTone; Knob* revLow; Knob* revHigh; Knob* revDuck; Knob* duckRel;
+    DelayTaps* dlyTaps; Toggle* dlyOn; Toggle* dlyPing; Segmented* dlyDiv; Knob* dlySend; Knob* dlyFb; Knob* dlyTone; Knob* dlyDuck; Knob* dlyToRev;
 };
 
 class FlavorView final : public ModuleView
@@ -252,38 +262,13 @@ class FxView final : public ModuleView
 {
 public:
     explicit FxView (C33VocalProcessor& p)
-        : ModuleView (p, "FX DE VOZ", "Efectos de canción automáticos: pre-reverb antes de la frase y throw al acabarla.", juce::Colour (0xff4fd6c8))
+        : ModuleView (p, "FX STUDIO", "Pre-reverb a medida: captura una frase, moldéala y arrástrala a la playlist como audio.", juce::Colour (0xff4fd6c8))
     {
-        const auto pre = juce::Colour (0xff4fd6c8), thr = juce::Colour (0xffff9f43);
-        preDiag = add<VocalFxDiagram> (proc, VocalFxDiagram::Kind::PreReverb);
-        preOn = add<Toggle> (proc.apvts, P::preRevOn, "Pre-reverb", "Reverb al revés que sube justo antes de cada frase.", pre);
-        preLen = add<Segmented> (proc.apvts, P::preRevLength, "Cuánto antes empieza a subir.", pre);
-        preAmt = add<Knob> (proc.apvts, P::preRevAmount, "Cantidad", "Volumen de la pre-reverb.", pre);
-        preTone = add<Knob> (proc.apvts, P::preRevTone, "Tono", "Oscura o brillante.", pre);
-
-        thrDiag = add<VocalFxDiagram> (proc, VocalFxDiagram::Kind::Throw);
-        thrOn = add<Toggle> (proc.apvts, P::throwOn, "Throw", "Al acabar cada frase, la última palabra se manda al eco o a la reverb.", thr);
-        thrType = add<Segmented> (proc.apvts, P::throwType, "Qué se lanza al acabar la frase.", thr);
-        thrAmt = add<Knob> (proc.apvts, P::throwAmount, "Cantidad", "Volumen del throw.", thr);
-        thrSens = add<Knob> (proc.apvts, P::throwSens, "Sensib.", "Alta: salta con silencios más cortos (más throws). Baja: solo al final de frases largas.", thr);
+        studio = add<StudioPanel> (proc);
     }
 private:
-    void layout (juce::Rectangle<int> b) override
-    {
-        auto left = b.removeFromLeft (b.getWidth() / 2 - 8);
-        b.removeFromLeft (16);
-        auto half = [&] (juce::Rectangle<int> r, Visual* vis, Toggle* t, Segmented* sg, Knob* k1, Knob* k2)
-        {
-            vis->setBounds (r.removeFromTop (r.getHeight() - 186));
-            r.removeFromTop (10);
-            row (r.removeFromTop (40), { { t, 140 }, { sg, 270 } }, 12);
-            row (r, { { k1, kKnobW + 10 }, { k2, kKnobW + 10 } }, 40);
-        };
-        half (left, preDiag, preOn, preLen, preAmt, preTone);
-        half (b, thrDiag, thrOn, thrType, thrAmt, thrSens);
-    }
-    VocalFxDiagram* preDiag; Toggle* preOn; Segmented* preLen; Knob* preAmt; Knob* preTone;
-    VocalFxDiagram* thrDiag; Toggle* thrOn; Segmented* thrType; Knob* thrAmt; Knob* thrSens;
+    void layout (juce::Rectangle<int> b) override { studio->setBounds (b); }
+    StudioPanel* studio;
 };
 
 class OutView final : public ModuleView
@@ -352,13 +337,13 @@ void ChainStrip::refresh()
     auto& s = proc.apvts;
     auto f = [&] (const char* id) { return s.getRawParameterValue (id)->load(); };
     const juce::StringArray hpfNames { "sin corte", "HPF 60", "HPF 80", "HPF 100", "HPF 120", "HPF 150" };
-    const juce::StringArray revNames { "Room", "Plate", "Hall" }, divNames { "1/4", "1/8", "1/8.", "1/16", "1/4.", "1/2" };
+    const juce::StringArray revNames { "Room", "Plate", "Hall", "Espacial" }, divNames { "1/4", "1/8", "1/8.", "1/16", "1/4.", "1/2" };
     const juce::StringArray flavNames { "Off", utf8 ("Saturación"), utf8 ("Teléfono") };
 
     const float inDb = juce::Decibels::gainToDecibels (proc.meterIn.load(), -60.0f);
     blocks[0] = { "PREAMP", col::pre, inDb > -59.0f ? "Pico " + juce::String (juce::roundToInt (inDb)) + " dB" : utf8 ("Esperando voz"), f (P::preOn) > 0.5f };
     int bandsOn = 0; for (int b = 0; b < 10; ++b) bandsOn += std::fabs (f (P::eq[b])) > 0.05f;
-    blocks[1] = { "EQ COLOR", col::eq, juce::String (bandsOn) + " bandas activas", f (P::eqOn) > 0.5f };
+    blocks[1] = { "EQ COLOR", col::eq, juce::String (bandsOn) + " bandas", f (P::eqOn) > 0.5f };
     blocks[2] = { "DYN", col::dyn, "Comp -" + juce::String (proc.meterComp.load(), 1) + " dB", f (P::dynOn) > 0.5f };
     const int fm = juce::roundToInt (f (P::flavorMode));
     blocks[3] = { "FLAVOR", col::flavor, flavNames[fm] + " · " + juce::String (juce::roundToInt (f (P::width) * 100)) + "%", fm > 0 || f (P::width) > 0.01f };
@@ -366,8 +351,11 @@ void ChainStrip::refresh()
     juce::String sp = (rev ? revNames[juce::roundToInt (f (P::revType))] : juce::String()) + (rev && dly ? " + " : "")
                       + (dly ? divNames[juce::roundToInt (f (P::dlyDiv))] : juce::String());
     blocks[4] = { "SPACE", col::space, sp.isEmpty() ? juce::String ("Seca") : sp, rev || dly };
-    const bool pr = f (P::preRevOn) > 0.5f, th = f (P::throwOn) > 0.5f;
-    blocks[5] = { "FX", juce::Colour (0xff4fd6c8), pr && th ? utf8 ("Pre + Throw") : pr ? utf8 ("Pre-reverb") : th ? utf8 ("Throw") : utf8 ("Apagado"), pr || th };
+    const int cs = proc.captureState.load();
+    const juce::String capInfo = cs == C33VocalProcessor::capArmed ? utf8 ("Preparado")
+                               : cs == C33VocalProcessor::capRecording ? utf8 ("● Capturando")
+                               : cs == C33VocalProcessor::capDone ? utf8 ("Captura lista") : utf8 ("Pre-reverb");
+    blocks[5] = { "FX STUDIO", juce::Colour (0xff4fd6c8), capInfo, cs != C33VocalProcessor::capIdle };
     blocks[6] = { "SALIDA", col::out, "Lim -" + juce::String (proc.meterLim.load(), 1) + " dB", f (P::limOn) > 0.5f };
     repaint();
 }
@@ -439,7 +427,7 @@ void ChainStrip::togglePower (int i)
             break;
         }
         case 4: { const bool any = getB (P::revOn) || getB (P::dlyOn); setB (P::revOn, ! any); setB (P::dlyOn, ! any); break; }
-        case 5: { const bool any = getB (P::preRevOn) || getB (P::throwOn); setB (P::preRevOn, false); setB (P::throwOn, ! any); break; }
+        case 5: if (onSelect) onSelect (5); return;
         case 6: setB (P::limOn, ! getB (P::limOn)); break;
         default: break;
     }
@@ -551,7 +539,7 @@ void C33VocalEditor::paint (juce::Graphics& g)
     g.drawText ("V O C A L", 79, 40, 120, 16, juce::Justification::centredLeft);
     g.setColour (col::textDim);
     g.setFont (font (11.0f));
-    g.drawText ("v0.3", 150, 20, 40, 16, juce::Justification::centredLeft);
+    g.drawText ("v0.4", 150, 20, 40, 16, juce::Justification::centredLeft);
 
     g.setColour (col::textDim);
     g.setFont (font (12.0f));

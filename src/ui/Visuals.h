@@ -137,19 +137,6 @@ private:
     float level = -60.0f, hold = -60.0f; int holdCounter = 0;
 };
 
-// Diagrama de los FX de voz: pre-reverb (antes de la frase) o throw (después)
-class VocalFxDiagram final : public Visual
-{
-public:
-    enum class Kind { PreReverb, Throw };
-    VocalFxDiagram (C33VocalProcessor& p, Kind k) : Visual (p), kind (k) {}
-    void update() override;
-    void paint (juce::Graphics&) override;
-private:
-    Kind kind;
-    int lastCount = -1; float flash = 0.0f;
-};
-
 // Colores de las 10 bandas del EQ de color (de cálidos a fríos)
 juce::Colour bandColour (int band);
 

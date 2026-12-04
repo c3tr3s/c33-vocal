@@ -28,6 +28,12 @@ namespace
             .withLabel ("dB")
             .withStringFromValueFunction ([] (float v, int) { return juce::String (v, 1) + " dB"; });
     }
+    juce::AudioParameterFloatAttributes hzAttrSmall()
+    {
+        return juce::AudioParameterFloatAttributes()
+            .withLabel ("Hz")
+            .withStringFromValueFunction ([] (float v, int) { return juce::String (juce::roundToInt (v)) + " Hz"; });
+    }
     juce::AudioParameterFloatAttributes hzAttr()
     {
         return juce::AudioParameterFloatAttributes()
@@ -87,22 +93,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout C33VocalProcessor::createLay
     l.add (std::make_unique<APF> (v (flavorMix), "Mezcla", NormalisableRange<float> (0.0f, 1.0f), d.flavorMix, pctAttr()));
     l.add (std::make_unique<APF> (v (width), "Ancho", NormalisableRange<float> (0.0f, 1.0f), d.width, pctAttr()));
     l.add (std::make_unique<APB> (v (mono), "Mono", d.mono));
-    // FX DE VOZ
-    l.add (std::make_unique<APB> (v (preRevOn), "Pre-reverb", d.preRevOn));
-    l.add (std::make_unique<APF> (v (preRevAmount), "Pre-reverb cantidad", NormalisableRange<float> (0.0f, 1.0f), d.preRevAmount, pctAttr()));
-    l.add (std::make_unique<APC> (v (preRevLength), "Pre-reverb subida", juce::StringArray { "Corta", "Media", "Larga" }, d.preRevLength));
-    l.add (std::make_unique<APF> (v (preRevTone), "Pre-reverb tono", NormalisableRange<float> (0.0f, 1.0f), d.preRevTone, pctAttr()));
-    l.add (std::make_unique<APB> (v (throwOn), "Throw", d.throwOn));
-    l.add (std::make_unique<APC> (v (throwType), "Throw tipo", juce::StringArray { "Delay", "Reverb", "Los dos" }, d.throwType));
-    l.add (std::make_unique<APF> (v (throwAmount), "Throw cantidad", NormalisableRange<float> (0.0f, 1.0f), d.throwAmount, pctAttr()));
-    l.add (std::make_unique<APF> (v (throwSens), "Throw sensibilidad", NormalisableRange<float> (0.0f, 1.0f), d.throwSens, pctAttr()));
+    // FX STUDIO
+    l.add (std::make_unique<APC> (v (stSpace), "Studio espacio", juce::StringArray { "Plate", "Hall", "Espacial" }, 2));
+    l.add (std::make_unique<APF> (v (stRise), "Studio subida", NormalisableRange<float> (0.3f, 4.0f, 0.05f), 1.5f,
+           juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return juce::String (x, 2) + " s"; })));
+    l.add (std::make_unique<APF> (v (stTone), "Studio tono", NormalisableRange<float> (0.0f, 1.0f), 0.4f, pctAttr()));
+    l.add (std::make_unique<APF> (v (stLowCut), "Studio low cut", NormalisableRange<float> (40.0f, 1500.0f, 1.0f, 0.4f), 300.0f, hzAttrSmall()));
+    l.add (std::make_unique<APF> (v (stHighCut), "Studio high cut", NormalisableRange<float> (1500.0f, 20000.0f, 10.0f, 0.4f), 8000.0f, hzAttr()));
+    l.add (std::make_unique<APB> (v (stCut), "Studio cortar en la voz", true));
     // SPACE
     l.add (std::make_unique<APB> (v (revOn), "Reverb", d.revOn));
-    l.add (std::make_unique<APC> (v (revType), "Tipo reverb", juce::StringArray { "Room", "Plate", "Hall" }, d.revType));
+    l.add (std::make_unique<APC> (v (revType), "Tipo reverb", juce::StringArray { "Room", "Plate", "Hall", "Espacial" }, d.revType));
     l.add (std::make_unique<APF> (v (revSend), U ("Envío reverb"), NormalisableRange<float> (0.0f, 1.0f), d.revSend, pctAttr()));
     l.add (std::make_unique<APF> (v (revSize), U ("Tamaño"), NormalisableRange<float> (0.0f, 1.0f), d.revSize, pctAttr()));
     l.add (std::make_unique<APF> (v (revTone), "Tono reverb", NormalisableRange<float> (0.0f, 1.0f), d.revTone, pctAttr()));
     l.add (std::make_unique<APF> (v (revDuck), "Duck reverb", NormalisableRange<float> (0.0f, 1.0f), d.revDuck, pctAttr()));
+    l.add (std::make_unique<APF> (v (revLowCut), "Reverb low cut", NormalisableRange<float> (40.0f, 1500.0f, 1.0f, 0.4f), d.revLowCut, hzAttrSmall()));
+    l.add (std::make_unique<APF> (v (revHighCut), "Reverb high cut", NormalisableRange<float> (1500.0f, 20000.0f, 10.0f, 0.4f), d.revHighCut, hzAttr()));
+    l.add (std::make_unique<APF> (v (duckRelease), "Duck vuelta", NormalisableRange<float> (50.0f, 2000.0f, 1.0f, 0.45f), d.duckRelease,
+           juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return juce::String (juce::roundToInt (x)) + " ms"; })));
     l.add (std::make_unique<APB> (v (dlyOn), "Delay", d.dlyOn));
     l.add (std::make_unique<APC> (v (dlyDiv), "Tiempo delay", juce::StringArray { "1/4", "1/8", "1/8 .", "1/16", "1/4 .", "1/2" }, d.dlyDiv));
     l.add (std::make_unique<APF> (v (dlySend), U ("Envío delay"), NormalisableRange<float> (0.0f, 1.0f), d.dlySend, pctAttr()));
@@ -110,6 +119,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout C33VocalProcessor::createLay
     l.add (std::make_unique<APF> (v (dlyTone), "Tono delay", NormalisableRange<float> (0.0f, 1.0f), d.dlyTone, pctAttr()));
     l.add (std::make_unique<APF> (v (dlyDuck), "Duck delay", NormalisableRange<float> (0.0f, 1.0f), d.dlyDuck, pctAttr()));
     l.add (std::make_unique<APB> (v (dlyPing), "Ping-pong", d.dlyPing));
+    l.add (std::make_unique<APF> (v (dlyToRev), "Delay a reverb", NormalisableRange<float> (0.0f, 1.0f), d.dlyToRev, pctAttr()));
     // SALIDA
     l.add (std::make_unique<APB> (v (limOn), "Limitador", d.limOn));
     l.add (std::make_unique<APF> (v (ceiling), "Techo", NormalisableRange<float> (-6.0f, 0.0f, 0.1f), d.ceilingDb, dbAttr()));
@@ -148,6 +158,10 @@ void C33VocalProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     setLatencySamples (reportedLatency);
     for (auto& d : dryDelay) d.prepare (chain.getMaxLatencySamples() + 8);
     dryL.assign ((size_t) kMaxChunk, 0.0f);
+    captureState = capIdle; captureLength = 0; previewPos = -1; previewLength = 0;
+    captureBuffer.assign ((size_t) (sampleRate * 60.0), 0.0f);
+    previewL.assign ((size_t) (sampleRate * 70.0), 0.0f);
+    previewR.assign ((size_t) (sampleRate * 70.0), 0.0f);
     dryR.assign ((size_t) kMaxChunk, 0.0f);
     wetRamp = {};
 }
@@ -161,8 +175,7 @@ c33::Params C33VocalProcessor::readParams() const
     p.hpf = getI (apvts, hpf); p.iron = getF (apvts, iron);
     for (int b = 0; b < 10; ++b) p.eq[(size_t) b] = getF (apvts, eq[b]);
     p.ratio = getF (apvts, ratio); p.attackMs = getF (apvts, attack); p.releaseMs = getF (apvts, release); p.parallel = getF (apvts, parallel);
-    p.preRevOn = getB (apvts, preRevOn); p.preRevAmount = getF (apvts, preRevAmount); p.preRevLength = getI (apvts, preRevLength); p.preRevTone = getF (apvts, preRevTone);
-    p.throwOn = getB (apvts, throwOn); p.throwType = getI (apvts, throwType); p.throwAmount = getF (apvts, throwAmount); p.throwSens = getF (apvts, throwSens);
+    p.revLowCut = getF (apvts, revLowCut); p.revHighCut = getF (apvts, revHighCut); p.duckRelease = getF (apvts, duckRelease); p.dlyToRev = getF (apvts, dlyToRev);
     p.comp = getF (apvts, comp); p.compMode = getI (apvts, compMode); p.deess = getF (apvts, deess); p.deessFreq = getF (apvts, deessFreq);
     p.tape = getF (apvts, tape); p.gateOn = getB (apvts, gateOn); p.gateThrDb = getF (apvts, gateThr);
     p.flavorMode = getI (apvts, flavorMode); p.flavorDrive = getF (apvts, flavorDrive); p.flavorMix = getF (apvts, flavorMix);
@@ -189,10 +202,45 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     if (buffer.getNumChannels() < 2) return;
 
     double bpm = 120.0;
+    bool playing = false;
+    juce::Optional<double> ppq;
+    int beatsPerBar = 4;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
-            if (auto b = pos->getBpm())
-                bpm = *b;
+        {
+            if (auto b = pos->getBpm()) bpm = *b;
+            playing = pos->getIsPlaying();
+            ppq = pos->getPpqPosition();
+            if (auto ts = pos->getTimeSignature()) beatsPerBar = std::max (1, ts->numerator * 4 / std::max (1, ts->denominator));
+        }
+
+    // FX Studio: captura de la entrada mientras FL reproduce
+    {
+        const int st = captureState.load();
+        if (st == capArmed && playing)
+        {
+            captureHasPpq = ppq.hasValue();
+            captureStartPpq = ppq.hasValue() ? *ppq : 0.0;
+            captureBpm = bpm; captureBeatsPerBar = beatsPerBar;
+            captureLength = 0;
+            captureState = capRecording;
+        }
+        if (captureState.load() == capRecording)
+        {
+            if (! playing) captureState = capDone;
+            else
+            {
+                int len = captureLength.load();
+                const int room = (int) captureBuffer.size() - len;
+                const int k = std::min (room, n);
+                const float* inL = buffer.getReadPointer (0);
+                const float* inR = buffer.getReadPointer (1);
+                for (int i = 0; i < k; ++i) captureBuffer[(size_t) (len + i)] = 0.5f * (inL[i] + inR[i]);
+                captureLength = len + k;
+                if (k < n) captureState = capDone;
+            }
+        }
+    }
     currentBpm.store (bpm);
 
     const auto params = readParams();
@@ -231,7 +279,19 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         tapPostR.push (R, len);
     }
 
-    // si la pre-reverb cambia la latencia, se avisa a FL (en el hilo de mensajes)
+    // Escucha previa del render del FX Studio
+    {
+        int pos = previewPos.load();
+        const int len = previewLength.load();
+        if (pos >= 0)
+        {
+            auto* L = buffer.getWritePointer (0); auto* R = buffer.getWritePointer (1);
+            for (int i = 0; i < n && pos < len; ++i, ++pos) { L[i] += previewL[(size_t) pos]; R[i] += previewR[(size_t) pos]; }
+            previewPos = pos >= len ? -1 : pos;
+        }
+    }
+
+    // si la latencia cambia, se avisa a FL (en el hilo de mensajes)
     if (chain.getLatencySamples() != reportedLatency)
     {
         reportedLatency = chain.getLatencySamples();
@@ -249,10 +309,7 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     meterAuto.store (m.autoGainDb);
     meterGate.store (m.gateOpen);
     meterParallel.store (m.parallelGr);
-    peakHold (meterPreRev, m.preRevPeak);
-    peakHold (meterThrow, m.throwPeak);
-    throwCount.store (m.throwCount);
-    phraseActive.store (m.phraseActive);
+    meterDuck.store (m.duckDb);
 }
 
 //==============================================================================
@@ -269,8 +326,7 @@ void C33VocalProcessor::applyPreset (const c33::Params& p)
     set (hpf, (float) p.hpf); set (iron, p.iron);
     for (int b = 0; b < 10; ++b) set (eq[b], p.eq[(size_t) b]);
     set (ratio, p.ratio); set (attack, p.attackMs); set (release, p.releaseMs); set (parallel, p.parallel);
-    set (preRevOn, p.preRevOn ? 1.0f : 0.0f); set (preRevAmount, p.preRevAmount); set (preRevLength, (float) p.preRevLength); set (preRevTone, p.preRevTone);
-    set (throwOn, p.throwOn ? 1.0f : 0.0f); set (throwType, (float) p.throwType); set (throwAmount, p.throwAmount); set (throwSens, p.throwSens);
+    set (revLowCut, p.revLowCut); set (revHighCut, p.revHighCut); set (duckRelease, p.duckRelease); set (dlyToRev, p.dlyToRev);
     set (comp, p.comp); set (compMode, (float) p.compMode); set (deess, p.deess); set (deessFreq, p.deessFreq);
     set (tape, p.tape); set (gateOn, p.gateOn ? 1.0f : 0.0f); set (gateThr, p.gateThrDb);
     set (flavorMode, (float) p.flavorMode); set (flavorDrive, p.flavorDrive); set (flavorMix, p.flavorMix);

@@ -1,15 +1,13 @@
 // C33 Vocal — la cadena completa
 // Entrada → Preamp (Tube) → Corte de graves → Puerta → EQ de color (10 bandas + Iron)
 // → Compresor (+ paralelo) → De-esser → Tape → Color FX → Ancho estéreo → Auto nivel
-// → [Pre-reverb con lookahead] → envíos de Reverb, Delay y Throw → Mono → Limitador → Salida
+// → envíos de Reverb y Delay (duck tipo sidechain, delay → reverb) → Mono → Limitador → Salida
 #pragma once
 #include "Basics.h"
 #include "Dynamics.h"
 #include "Space.h"
 #include "Mapping.h"
 #include "Color.h"
-#include "Convolver.h"
-#include "Throw.h"
 
 namespace c33
 {
@@ -30,10 +28,9 @@ struct Params
     // FLAVOR
     int flavorMode = 0; float flavorDrive = 0.3f, flavorMix = 0.0f;     // 0 Off, 1 Saturación, 2 Teléfono
     float width = 0.0f; bool mono = false;
-    bool preRevOn = false; float preRevAmount = 0.4f; int preRevLength = 1; float preRevTone = 0.5f;
-    bool throwOn = false; int throwType = 0; float throwAmount = 0.5f, throwSens = 0.5f;
     // SPACE
     bool revOn = false; int revType = 1; float revSend = 0.2f, revSize = 0.5f, revTone = 0.5f, revDuck = 0.4f;
+    float revLowCut = 220.0f, revHighCut = 9000.0f, duckRelease = 300.0f, dlyToRev = 0.0f;
     bool dlyOn = false; int dlyDiv = 0; float dlySend = 0.15f, dlyFb = 0.3f, dlyTone = 0.5f, dlyDuck = 0.5f; bool dlyPing = false;
     // SALIDA
     bool limOn = true; float ceilingDb = -1.0f, outputDb = 0.0f;
@@ -43,7 +40,7 @@ struct Params
 struct Meters
 {
     float inPeak = 0.0f, outPeak = 0.0f, compGr = 0.0f, deessGr = 0.0f, limGr = 0.0f, gateOpen = 1.0f, autoGainDb = 0.0f;
-    float parallelGr = 0.0f, preRevPeak = 0.0f, throwPeak = 0.0f; int throwCount = 0; bool phraseActive = false;
+    float parallelGr = 0.0f, duckDb = 0.0f;
 };
 
 class VocalChain
@@ -54,8 +51,7 @@ public:
         sr = sampleRate;
         (void) maxBlock;
         comp.prepare (sr); parComp.prepare (sr); deesser.prepare (sr); gate.prepare (sr); limiter.prepare (sr);
-        colorEq.prepare (sr); preRev.prepare (sr); phraseThrow.prepare (sr);
-        lookL.prepare (preRev.getLatency() + 8); lookR.prepare (preRev.getLatency() + 8);
+        colorEq.prepare (sr);
         reverb.prepare (sr); delay.prepare (sr); doubler.prepare (sr);
         dc.prepare (sr);
         flavorLevel.prepare (sr);
@@ -69,17 +65,17 @@ public:
     {
         for (auto* b : { &hpf1, &hpf2, &tapeLP, &phHP1, &phHP2, &phLP1, &phLP2 }) b->reset();
         comp.reset(); parComp.reset(); deesser.reset(); gate.reset(); limiter.reset();
-        colorEq.reset(); preRev.reset(); phraseThrow.reset(); lookL.reset(); lookR.reset();
+        colorEq.reset();
         reverb.reset(); delay.reset(); doubler.reset();
         tubeSat.reset(); tapeSat.reset(); flavSat.reset();
         for (auto* s : { &sTube, &sTape, &sPar })
             s->initialised = false;
-        lastHpf = -1; lastDeessFreq = -1.0f; lastFlavorMode = -1;
+        lastHpf = -1; lastDeessFreq = -1.0f; lastFlavorMode = -1; lastDuckRel = -1.0f;
         agIn = agOut = 0.0f; agGain = 1.0f; agTarget = 1.0f;
     }
 
-    int getLatencySamples() const { return limiter.getLatency() + (preRevActive ? preRev.getLatency() : 0); }
-    int getMaxLatencySamples() const { return limiter.getLatency() + preRev.getLatency(); }
+    int getLatencySamples() const { return limiter.getLatency(); }
+    int getMaxLatencySamples() const { return limiter.getLatency(); }
     const Meters& getMeters() const { return meters; }
 
     void process (float* L, float* R, int n, const Params& p, double bpm)
@@ -88,7 +84,7 @@ public:
         updateBlock (p, n, bpm);
 
         float inPk = 0.0f, outPk = 0.0f, gateMin = 1.0f;
-        preRevPk = 0.0f; throwPk = 0.0f;
+
 
         for (int i = 0; i < n; ++i)
         {
@@ -201,45 +197,27 @@ public:
                 l *= agGain; r *= agGain;
             }
 
-            // Pre-reverb: la voz se retrasa (lookahead) y la reverb invertida crece antes de cada frase
-            float prL = 0.0f, prR = 0.0f;
-            if (preRevActive)
-            {
-                preRev.process (0.5f * (l + r) * preRevGain, prL, prR);
-                lookL.push (l); lookR.push (r);
-                l = lookL.readInt (preRev.getLatency() + 1);
-                r = lookR.readInt (preRev.getLatency() + 1);
-                preRevPk = std::max (preRevPk, std::max (std::fabs (prL), std::fabs (prR)));
-            }
-
             // Envíos con ducking (la voz seca baja los efectos mientras suena)
             const float dryMono = 0.5f * (l + r);
             const float envDb = gainToDb (duckEnv.process (dryMono));
-            const float duckAmount = clamp01 ((envDb + 45.0f) / 30.0f);
+            const float duckAmount = clamp01 ((envDb + 45.0f) / 25.0f);   // 0 en silencio, 1 con la voz fuerte
+            duckNow = duckAmount;
+            float dlL = 0.0f, dlR = 0.0f;
+            if (dlyActive)
+            {
+                delay.process (dryMono * dlyGain, dlL, dlR);
+                const float dg = dbToGain (-18.0f * dlyDuckV * duckAmount);
+                dlL *= dg; dlR *= dg;
+            }
 
             if (revActive)
             {
                 float rl, rr;
-                reverb.process (dryMono * revGain, rl, rr);
-                const float dg = dbToGain (-15.0f * revDuckV * duckAmount);
+                reverb.process (dryMono * revGain + 0.5f * (dlL + dlR) * dlyToRevV, rl, rr);
+                const float dg = dbToGain (-24.0f * revDuckV * duckAmount);
                 l += rl * dg; r += rr * dg;
             }
-            if (dlyActive)
-            {
-                float dlL, dlR;
-                delay.process (dryMono * dlyGain, dlL, dlR);
-                const float dg = dbToGain (-18.0f * dlyDuckV * duckAmount);
-                l += dlL * dg; r += dlR * dg;
-            }
-
-            if (throwActive)
-            {
-                float tl, tr;
-                phraseThrow.process (dryMono, tl, tr);
-                l += tl; r += tr;
-                throwPk = std::max (throwPk, std::max (std::fabs (tl), std::fabs (tr)));
-            }
-            l += prL; r += prR;
+            l += dlL; r += dlR;
 
             if (p.mono) { const float m = 0.5f * (l + r); l = m; r = m; }
 
@@ -260,8 +238,7 @@ public:
         meters.gateOpen = (p.dynOn && p.gateOn) ? gateMin : 1.0f;
         meters.autoGainDb = gainToDb (agGain);
         meters.parallelGr = (p.dynOn && parAmt > 0.001f) ? parComp.grDb : 0.0f;
-        meters.preRevPeak = preRevPk; meters.throwPeak = throwPk;
-        meters.throwCount = phraseThrow.getTriggerCount(); meters.phraseActive = phraseThrow.isPhraseActive();
+        meters.duckDb = 24.0f * revDuckV * duckNow;
     }
 
 private:
@@ -333,16 +310,15 @@ private:
 
         // SPACE
         revActive = p.revOn;
-        revGain = p.revSend * p.revSend * 1.6f;
+        revGain = p.revSend * p.revSend * 3.0f;
         revDuckV = clamp01 (p.revDuck);
-        reverb.setParams (p.revType, clamp01 (p.revSize), clamp01 (p.revTone));
-
-        // FX de voz
-        preRevActive = p.preRevOn;
-        preRevGain = p.preRevAmount * p.preRevAmount * 2.0f;
-        preRev.setParams (p.preRevLength, clamp01 (p.preRevTone));
-        throwActive = p.throwOn;
-        phraseThrow.setParams (p.throwType, p.throwAmount, p.throwSens, bpm, p.dlyDiv, std::max (0.25f, p.dlyFb), clamp01 (p.dlyTone));
+        reverb.setParams (p.revType, clamp01 (p.revSize), clamp01 (p.revTone), p.revLowCut, p.revHighCut);
+        dlyToRevV = clamp01 (p.dlyToRev);
+        if (std::fabs (p.duckRelease - lastDuckRel) > 1.0f)
+        {
+            duckEnv.rel = timeCoef (sr, std::clamp (p.duckRelease, 50.0f, 2000.0f));
+            lastDuckRel = p.duckRelease;
+        }
 
         dlyActive = p.dlyOn;
         dlyGain = p.dlySend * p.dlySend * 1.2f;
@@ -353,7 +329,7 @@ private:
     double sr = 48000.0;
     Biquad hpf1, hpf2, tapeLP, phHP1, phHP2, phLP1, phLP2;
     Compressor comp, parComp; DeEsser deesser; Gate gate; Limiter limiter;
-    ColorEq colorEq; PreReverb preRev; PhraseThrow phraseThrow; DelayLine lookL, lookR;
+    ColorEq colorEq;
     Reverb reverb; TempoDelay delay; Doubler doubler;
     DcBlocker dc;
     TanhAA tubeSat, tapeSat, flavSat;
@@ -367,8 +343,7 @@ private:
     bool hpfOn = false, compOn = false, flavorActive = false, revActive = false, dlyActive = false;
     float tubeAmt = 0, tapeAmt = 0, flavDrive = 1, flavorMixV = 0, widthV = 0;
     float revGain = 0, revDuckV = 0, dlyGain = 0, dlyDuckV = 0;
-    bool preRevActive = false, throwActive = false;
-    float parAmt = 0, parMakeup = 1, preRevGain = 0, preRevPk = 0, throwPk = 0;
+    float parAmt = 0, parMakeup = 1, dlyToRevV = 0, lastDuckRel = -1, duckNow = 0;
     float agIn = 0, agOut = 0, agGain = 1, agTarget = 1, agMeasure = 0, agSmooth = 0;
     Meters meters;
 };

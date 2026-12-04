@@ -18,9 +18,9 @@ int main (int argc, char** argv)
     auto ps = factoryPresets(); Params p = ps[(size_t) preset].p;
     VocalChain ch; ch.prepare (sr, 512);
     int lat = 0; int maxThrow = 0;
-    for (size_t pos = 0; pos < total; pos += 512) { int n = (int) std::min<size_t> (512, total - pos); ch.process (L.data() + pos, R.data() + pos, n, p, bpm); lat = ch.getLatencySamples(); maxThrow = ch.getMeters().throwCount; }
+    for (size_t pos = 0; pos < total; pos += 512) { int n = (int) std::min<size_t> (512, total - pos); ch.process (L.data() + pos, R.data() + pos, n, p, bpm); lat = ch.getLatencySamples(); }
     std::vector<float> out (total * 2);
     for (size_t i = 0; i < total; ++i) { const size_t j = std::min (total - 1, i + (size_t) lat); out[2 * i] = L[j]; out[2 * i + 1] = R[j]; }
     f = fopen (argv[2], "wb"); fwrite (out.data(), 4, out.size(), f); fclose (f);
-    fprintf (stderr, "%s: latencia %d, throws %d\n", ps[(size_t) preset].name.c_str(), lat, maxThrow);
+    fprintf (stderr, "%s: latencia %d\n", ps[(size_t) preset].name.c_str(), lat); (void) maxThrow;
 }

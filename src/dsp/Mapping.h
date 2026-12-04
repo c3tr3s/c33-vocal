@@ -37,17 +37,17 @@ namespace c33::map
     inline float compThreshold (float amount) { return -10.0f - 30.0f * std::clamp (amount, 0.0f, 1.0f); }
     inline float compRatio (int mode)         { return mode == 1 ? 5.0f : 3.0f; }
 
-    // Reverb: 0 Room, 1 Plate, 2 Hall
+    // Reverb: 0 Room, 1 Plate, 2 Hall, 3 Espacial (enorme, estilo ROA)
     inline float reverbRt60 (int type, float size)
     {
-        const float rtMin[3] = { 0.35f, 0.8f, 1.3f }, rtMax[3] = { 1.3f, 2.6f, 4.2f };
-        const int t = std::clamp (type, 0, 2);
+        const float rtMin[4] = { 0.35f, 0.8f, 1.3f, 3.0f }, rtMax[4] = { 1.3f, 2.6f, 4.2f, 8.0f };
+        const int t = std::clamp (type, 0, 3);
         return rtMin[t] + (rtMax[t] - rtMin[t]) * std::clamp (size, 0.0f, 1.0f);
     }
     inline float reverbPredelayMs (int type)
     {
-        const float ms[3] = { 8.0f, 18.0f, 32.0f };
-        return ms[std::clamp (type, 0, 2)];
+        const float ms[4] = { 8.0f, 18.0f, 32.0f, 45.0f };
+        return ms[std::clamp (type, 0, 3)];
     }
 
     // Delay: 0 1/4, 1 1/8, 2 1/8., 3 1/16, 4 1/4., 5 1/2

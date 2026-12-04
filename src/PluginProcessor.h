@@ -42,12 +42,12 @@ namespace ParamID
     // FLAVOR
     inline constexpr auto flavorMode = "flavorMode", flavorDrive = "flavorDrive", flavorMix = "flavorMix",
                           width = "width", mono = "mono";
-    // FX de voz
-    inline constexpr auto preRevOn = "preRevOn", preRevAmount = "preRevAmount", preRevLength = "preRevLength", preRevTone = "preRevTone",
-                          throwOn = "throwOn", throwType = "throwType", throwAmount = "throwAmount", throwSens = "throwSens";
+    // FX Studio (render de pre-reverb)
+    inline constexpr auto stSpace = "stSpace", stRise = "stRise", stTone = "stTone", stLowCut = "stLowCut", stHighCut = "stHighCut", stCut = "stCut";
     // SPACE
     inline constexpr auto revOn = "revOn", revType = "revType", revSend = "revSend", revSize = "revSize",
-                          revTone = "revTone", revDuck = "revDuck";
+                          revTone = "revTone", revDuck = "revDuck", revLowCut = "revLowCut", revHighCut = "revHighCut",
+                          duckRelease = "duckRelease", dlyToRev = "dlyToRev";
     inline constexpr auto dlyOn = "dlyOn", dlyDiv = "dlyDiv", dlySend = "dlySend", dlyFb = "dlyFb",
                           dlyTone = "dlyTone", dlyDuck = "dlyDuck", dlyPing = "dlyPing";
     // SALIDA
@@ -92,9 +92,19 @@ public:
     // Medidores para la interfaz (escritos en el hilo de audio)
     AudioTap tapPre, tapPostL, tapPostR;
     std::atomic<double> currentBpm { 120.0 };
-    std::atomic<float> meterGate { 1.0f }, meterParallel { 0.0f }, meterPreRev { 0.0f }, meterThrow { 0.0f };
-    std::atomic<int> throwCount { 0 };
-    std::atomic<bool> phraseActive { false };
+    std::atomic<float> meterGate { 1.0f }, meterParallel { 0.0f }, meterDuck { 0.0f };
+
+    // FX Studio: captura de la voz sincronizada con la reproducción de FL
+    enum CaptureState { capIdle = 0, capArmed = 1, capRecording = 2, capDone = 3 };
+    std::atomic<int> captureState { capIdle }, captureLength { 0 };
+    std::vector<float> captureBuffer;            // mono; solo se lee desde la interfaz cuando está en capDone
+    double captureStartPpq = 0.0, captureBpm = 120.0; int captureBeatsPerBar = 4; bool captureHasPpq = false;
+    void armCapture()   { captureLength = 0; captureState = capArmed; }
+    void stopCapture()  { const int s = captureState.load(); if (s == capRecording) captureState = capDone; else if (s == capArmed) captureState = capIdle; }
+
+    // Escucha previa del render (la interfaz escribe el buffer solo con la escucha parada)
+    std::vector<float> previewL, previewR;
+    std::atomic<int> previewLength { 0 }, previewPos { -1 };
     std::atomic<float> meterIn { 0.0f }, meterOut { 0.0f }, meterComp { 0.0f }, meterDeess { 0.0f },
                        meterLim { 0.0f }, meterAuto { 0.0f };
 

@@ -55,7 +55,7 @@ int main (int argc, char** argv)
     // Interfaz: una captura por módulo, con voz sintética sonando
     {
         if (auto* bp = proc->getBypassParameter()) bp->setValueNotifyingHost (0.0f);
-        proc->setCurrentProgram (3); if (auto* pp = p->apvts.getParameter ("preRevOn")) pp->setValueNotifyingHost (1.0f);
+        proc->setCurrentProgram (4);
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorAndMakeActive());
         auto* editor = dynamic_cast<C33VocalEditor*> (ed.get());
         juce::File dir (argc > 1 ? argv[1] : ".");
@@ -85,6 +85,16 @@ int main (int argc, char** argv)
         const char* names[] = { "preamp", "eq", "dyn", "flavor", "space", "fx", "salida" };
         for (int m = 0; m < 7; ++m)
         {
+            if (m == 5)
+            {
+                // simula una captura: 1 compás de silencio y una frase
+                buf.setSize (2, 48000 * 4);
+                const size_t total = (size_t) (48000 * 4);
+                std::fill (p->captureBuffer.begin(), p->captureBuffer.begin() + (long) total, 0.0f);
+                for (int k = 0; k < 40; ++k) { feed (1600); for (int i = 0; i < 1600; ++i) p->captureBuffer[(size_t) (48000 * 1.7) + (size_t) (k * 1600 + i)] = buf.getSample (0, i); }
+                p->captureHasPpq = true; p->captureStartPpq = 64.0; p->captureBpm = 120.0; p->captureBeatsPerBar = 4;
+                p->captureLength = (int) total; p->captureState = C33VocalProcessor::capDone;
+            }
             editor->showModule (m);
             for (int k = 0; k < 90; ++k) { feed (1600); juce::MessageManager::getInstance()->runDispatchLoopUntil (34); }
             auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);

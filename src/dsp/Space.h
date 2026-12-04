@@ -37,7 +37,8 @@ struct Reverb
     std::array<float, N> modPhase {};
     float modInc = 0.0f;
 
-    int type = 1; float size = 0.5f, tone = 0.5f;
+    int type = 1; float size = 0.5f, tone = 0.5f, lowCut = 220.0f, highCut = 9000.0f;
+    float modDepth = 6.0f;
     float preDelaySamples = 0.0f;
     bool dirty = true;
 
@@ -63,33 +64,37 @@ struct Reverb
         dampState.fill (0.0f);
     }
 
-    void setParams (int newType, float newSize, float newTone)
+    void setParams (int newType, float newSize, float newTone, float newLowCut = 220.0f, float newHighCut = 9000.0f)
     {
-        if (newType != type || std::fabs (newSize - size) > 1.0e-3f || std::fabs (newTone - tone) > 1.0e-3f)
+        if (newType != type || std::fabs (newSize - size) > 1.0e-3f || std::fabs (newTone - tone) > 1.0e-3f
+            || std::fabs (newLowCut - lowCut) > 0.5f || std::fabs (newHighCut - highCut) > 0.5f)
         {
-            type = newType; size = newSize; tone = newTone; dirty = true;
+            type = newType; size = newSize; tone = newTone; lowCut = newLowCut; highCut = newHighCut; dirty = true;
         }
     }
 
     void update()
     {
         dirty = false;
-        const float scale[3] = { 0.55f, 0.8f, 1.35f };
-        const int t = std::clamp (type, 0, 2);
+        const float scale[4] = { 0.55f, 0.8f, 1.35f, 1.8f };
+        const int t = std::clamp (type, 0, 3);
+        modDepth = t == 3 ? 14.0f : 6.0f;
         const float rt60 = map::reverbRt60 (t, size);
         preDelaySamples = (float) (map::reverbPredelayMs (t) * 0.001 * sr);
 
-        // tono: oscuro (2.5 kHz) a brillante (12 kHz) en el amortiguamiento interno
-        const float dampHz = 2500.0f * std::pow (4.8f, tone);
-        const float dc = (float) std::exp (-2.0 * kPi * dampHz / sr);
+        // tono: cuánto más rápido se apagan los agudos que los graves (amortiguamiento de Jot).
+        // oscuro: los agudos duran un 20 % del tiempo; brillante: un 85 %.
+        const float rtHigh = rt60 * (0.2f + 0.65f * tone);
         for (int i = 0; i < N; ++i)
         {
             lenSamples[(size_t) i] = (float) (baseMs[i] * scale[t] * 0.001 * sr);
             gains[(size_t) i] = std::pow (10.0f, -3.0f * lenSamples[(size_t) i] / (rt60 * (float) sr));
-            damp[(size_t) i] = dc;
+            const float gHigh = std::pow (10.0f, -3.0f * lenSamples[(size_t) i] / (rtHigh * (float) sr));
+            const float ratio = std::clamp (gHigh / gains[(size_t) i], 0.01f, 1.0f);
+            damp[(size_t) i] = (1.0f - ratio) / (1.0f + ratio);   // filtro de un polo: ganancia 1 en graves, `ratio` en Nyquist
         }
-        wetHP.set (makeBiquad (FilterType::HighPass, sr, 220.0, 0.7071));
-        wetLP.set (makeBiquad (FilterType::LowPass, sr, 3500.0 * std::pow (3.4, (double) tone), 0.7071));
+        wetHP.set (makeBiquad (FilterType::HighPass, sr, std::clamp ((double) lowCut, 40.0, 2000.0), 0.7071));
+        wetLP.set (makeBiquad (FilterType::LowPass, sr, std::clamp ((double) highCut, 1500.0, 20000.0), 0.7071));
     }
 
     inline void process (float in, float& outL, float& outR)
@@ -107,7 +112,7 @@ struct Reverb
             // modulación lenta para evitar sonido metálico
             modPhase[(size_t) i] += modInc * (1.0f + 0.13f * (float) i);
             if (modPhase[(size_t) i] > 6.2831853f) modPhase[(size_t) i] -= 6.2831853f;
-            const float mod = 6.0f * std::sin (modPhase[(size_t) i]);
+            const float mod = modDepth * std::sin (modPhase[(size_t) i]);
             float v = lines[(size_t) i].read (lenSamples[(size_t) i] + mod);
             // amortiguamiento (paso bajo de un polo dentro del bucle)
             dampState[(size_t) i] = v + damp[(size_t) i] * (dampState[(size_t) i] - v);
