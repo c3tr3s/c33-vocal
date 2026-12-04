@@ -8,21 +8,25 @@
 #include "Space.h"
 #include "Mapping.h"
 #include "Color.h"
+#include "Clean.h"
 
 namespace c33
 {
 struct Params
 {
     bool preOn = true, eqOn = true, dynOn = true;   // encendido por módulo
-    // PREAMP
+    // PREAMP / CLEAN
     float inputDb = 0.0f, tube = 0.0f;
+    float leveler = 0.0f, room = 0.0f, harsh = 0.0f;                   // 0..1
     // EQ DE COLOR
     int hpf = 2;                                                        // 0 off, 60, 80, 100, 120, 150
     std::array<float, map::colorBands> eq {};                           // dB por banda (31 Hz ... 16 kHz)
     float iron = 0.0f;
+    float dynPres = 0.0f, dynAir = 0.0f;                                // dB que suben solo con voz
     // DYN
     float comp = 0.0f; int compMode = 0;                                // 0 Clean (RMS), 1 Punch (pico)
     float ratio = 3.0f, attackMs = 10.0f, releaseMs = 120.0f, parallel = 0.0f;
+    float opto = 0.0f;                                                  // 2ª etapa tipo opto (glue)
     float deess = 0.0f, deessFreq = 6500.0f, tape = 0.0f;
     bool gateOn = false; float gateThrDb = -50.0f;
     // FLAVOR
@@ -40,7 +44,7 @@ struct Params
 struct Meters
 {
     float inPeak = 0.0f, outPeak = 0.0f, compGr = 0.0f, deessGr = 0.0f, limGr = 0.0f, gateOpen = 1.0f, autoGainDb = 0.0f;
-    float parallelGr = 0.0f, duckDb = 0.0f;
+    float parallelGr = 0.0f, duckDb = 0.0f, optoGr = 0.0f, levelerDb = 0.0f, roomGr = 0.0f, harshGr = 0.0f;
 };
 
 class VocalChain
@@ -51,7 +55,8 @@ public:
         sr = sampleRate;
         (void) maxBlock;
         comp.prepare (sr); parComp.prepare (sr); deesser.prepare (sr); gate.prepare (sr); limiter.prepare (sr);
-        colorEq.prepare (sr);
+        colorEq.prepare (sr); optoComp.prepare (sr); leveler.prepare (sr);
+        roomBand.prepare (sr, 250.0, 1.0, -3.0f); harshBand.prepare (sr, 3300.0, 1.4, -10.0f); voiceBoost.prepare (sr);
         reverb.prepare (sr); delay.prepare (sr); doubler.prepare (sr);
         dc.prepare (sr);
         flavorLevel.prepare (sr);
@@ -65,7 +70,7 @@ public:
     {
         for (auto* b : { &hpf1, &hpf2, &tapeLP, &phHP1, &phHP2, &phLP1, &phLP2 }) b->reset();
         comp.reset(); parComp.reset(); deesser.reset(); gate.reset(); limiter.reset();
-        colorEq.reset();
+        colorEq.reset(); optoComp.reset(); leveler.reset(); roomBand.reset(); harshBand.reset(); voiceBoost.reset();
         reverb.reset(); delay.reset(); doubler.reset();
         tubeSat.reset(); tapeSat.reset(); flavSat.reset();
         for (auto* s : { &sTube, &sTape, &sPar })
@@ -92,6 +97,13 @@ public:
             const float ig = inGain.next();
             l *= ig; r *= ig;
             const float inL = l, inR = r;
+
+            // CLEAN: nivelador automático hacia -18 dBFS
+            if (p.preOn && p.leveler > 0.001f)
+            {
+                const float lg = leveler.process (l, r, p.leveler);
+                l *= lg; r *= lg;
+            }
             inPk = std::max (inPk, std::max (std::fabs (l), std::fabs (r)));
 
             // PREAMP: tube asimétrico (armónicos pares) mezclado en paralelo
@@ -109,6 +121,13 @@ public:
             // HPF de 24 dB/oct
             if (p.eqOn && hpfOn) { l = hpf2.process (hpf1.process (l, 0), 0); r = hpf2.process (hpf1.process (r, 1), 1); }
 
+            // CLEAN: sala (180-350 Hz) y aspereza (2.5-4.2 kHz) dinámicas
+            if (p.preOn)
+            {
+                if (p.room > 0.001f)  roomBand.process (l, r, p.room);
+                if (p.harsh > 0.001f) harshBand.process (l, r, p.harsh);
+            }
+
             // Puerta
             if (p.dynOn && p.gateOn)
             {
@@ -118,7 +137,11 @@ public:
             }
 
             // EQ de color
-            if (p.eqOn) colorEq.process (l, r);
+            if (p.eqOn)
+            {
+                colorEq.process (l, r);
+                voiceBoost.process (l, r, std::clamp (p.dynPres, 0.0f, 8.0f), std::clamp (p.dynAir, 0.0f, 10.0f));
+            }
 
             // Compresor + compresión paralela (estilo Nueva York)
             if (p.dynOn && (compOn || parAmt > 0.001f))
@@ -136,6 +159,12 @@ public:
                     l *= g; r *= g;
                 }
                 l += parAmt * pl; r += parAmt * pr;
+            }
+            // Opto: segunda etapa suave que "pega" la voz
+            if (p.dynOn && optoOn)
+            {
+                const float g = optoComp.process (std::max (std::fabs (l), std::fabs (r)));
+                l *= g; r *= g;
             }
 
             // De-esser
@@ -239,6 +268,10 @@ public:
         meters.autoGainDb = gainToDb (agGain);
         meters.parallelGr = (p.dynOn && parAmt > 0.001f) ? parComp.grDb : 0.0f;
         meters.duckDb = 24.0f * revDuckV * duckNow;
+        meters.optoGr = (p.dynOn && optoOn) ? optoComp.grDb : 0.0f;
+        meters.levelerDb = (p.preOn && p.leveler > 0.001f) ? leveler.getGainDb() : 0.0f;
+        meters.roomGr = (p.preOn && p.room > 0.001f) ? roomBand.getReductionDb() : 0.0f;
+        meters.harshGr = (p.preOn && p.harsh > 0.001f) ? harshBand.getReductionDb() : 0.0f;
     }
 
 private:
@@ -275,6 +308,12 @@ private:
         comp.setTimes (std::clamp (p.attackMs, 0.1f, 100.0f), std::clamp (p.releaseMs, 10.0f, 1000.0f));
         comp.knee = 6.0f;
         comp.makeup = 0.5f * (-comp.thr - 10.0f) * (1.0f - 1.0f / comp.ratio);
+
+        // Opto: 15/150 ms, 2.5:1, RMS
+        optoOn = p.opto > 0.001f;
+        optoComp.thr = -12.0f - 18.0f * clamp01 (p.opto); optoComp.ratio = 2.5f; optoComp.knee = 8.0f; optoComp.rmsMode = true;
+        optoComp.setTimes (15.0f, 150.0f);
+        optoComp.makeup = 0.5f * (-optoComp.thr - 12.0f) * (1.0f - 1.0f / 2.5f);
 
         // Compresión paralela: muy aplastada y mezclada por debajo
         parAmt = sPar.next (clamp01 (p.parallel), n, sr);
@@ -329,7 +368,8 @@ private:
     double sr = 48000.0;
     Biquad hpf1, hpf2, tapeLP, phHP1, phHP2, phLP1, phLP2;
     Compressor comp, parComp; DeEsser deesser; Gate gate; Limiter limiter;
-    ColorEq colorEq;
+    ColorEq colorEq; Compressor optoComp; AutoLeveler leveler; DynamicBand roomBand, harshBand; VoiceGatedBoost voiceBoost;
+    bool optoOn = false;
     Reverb reverb; TempoDelay delay; Doubler doubler;
     DcBlocker dc;
     TanhAA tubeSat, tapeSat, flavSat;

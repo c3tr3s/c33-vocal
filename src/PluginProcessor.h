@@ -31,14 +31,14 @@ namespace ParamID
 {
     inline constexpr auto preOn = "preOn", eqOn = "eqOn", dynOn = "dynOn";
     // PREAMP
-    inline constexpr auto input = "input", tube = "tube";
+    inline constexpr auto input = "input", tube = "tube", leveler = "leveler", room = "room", harsh = "harsh";
     // EQ
-    inline constexpr auto hpf = "hpf", iron = "iron";
+    inline constexpr auto hpf = "hpf", iron = "iron", dynPres = "dynPres", dynAir = "dynAir";
     inline constexpr const char* eq[10] = { "eq31", "eq63", "eq125", "eq250", "eq500", "eq1k", "eq2k", "eq4k", "eq8k", "eq16k" };
     // DYN
     inline constexpr auto comp = "comp", compMode = "compMode", deess = "deess", deessFreq = "deessFreq",
                           tape = "tape", gateOn = "gateOn", gateThr = "gateThr",
-                          ratio = "ratio", attack = "attack", release = "release", parallel = "parallel";
+                          ratio = "ratio", attack = "attack", release = "release", parallel = "parallel", opto = "opto";
     // FLAVOR
     inline constexpr auto flavorMode = "flavorMode", flavorDrive = "flavorDrive", flavorMix = "flavorMix",
                           width = "width", mono = "mono";
@@ -92,7 +92,8 @@ public:
     // Medidores para la interfaz (escritos en el hilo de audio)
     AudioTap tapPre, tapPostL, tapPostR;
     std::atomic<double> currentBpm { 120.0 };
-    std::atomic<float> meterGate { 1.0f }, meterParallel { 0.0f }, meterDuck { 0.0f };
+    std::atomic<float> meterGate { 1.0f }, meterParallel { 0.0f }, meterDuck { 0.0f }, meterOpto { 0.0f },
+                       meterLeveler { 0.0f }, meterRoom { 0.0f }, meterHarsh { 0.0f };
 
     // FX Studio: captura de la voz sincronizada con la reproducción de FL
     enum CaptureState { capIdle = 0, capArmed = 1, capRecording = 2, capDone = 3 };

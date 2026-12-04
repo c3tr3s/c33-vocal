@@ -722,6 +722,53 @@ void BigMeter::paint (juce::Graphics& g)
     drawLabel (g, msg, top, (kind == Kind::Input && hold >= -12.0f && hold <= -4.0f) ? col::flavor : col::text, 13.0f, juce::Justification::centredLeft);
 }
 
+void CleanMeters::update()
+{
+    auto follow = [] (float& v, float target) { v += (target - v) * 0.25f; };
+    follow (lev, proc.meterLeveler.load());
+    follow (room, proc.meterRoom.load());
+    follow (harsh, proc.meterHarsh.load());
+    repaint();
+}
+
+void CleanMeters::paint (juce::Graphics& g)
+{
+    drawFrame (g, col::pre);
+    auto area = getLocalBounds().toFloat().reduced (16.0f, 12.0f);
+    drawLabel (g, utf8 ("Lo que CLEAN está corrigiendo ahora mismo"), area.removeFromTop (20), col::textDim.brighter (0.2f), 11.5f, juce::Justification::centredLeft);
+    area.removeFromTop (6);
+    const float rowH = area.getHeight() / 3.0f;
+
+    auto bar = [&] (const juce::String& name, const juce::String& hint, float value, float range, bool bipolar, juce::Colour c)
+    {
+        auto r = area.removeFromTop (rowH).reduced (0, 6);
+        auto head = r.removeFromTop (18);
+        drawLabel (g, name, head.removeFromLeft (head.getWidth() * 0.6f), col::text, 13.0f, juce::Justification::centredLeft);
+        drawLabel (g, (value >= 0.05f && bipolar ? "+" : (bipolar ? "" : (value > 0.05f ? "-" : ""))) + juce::String (std::fabs (value) < 0.05f ? 0.0f : (bipolar ? value : value), 1) + " dB",
+                   head, c, 13.0f, juce::Justification::centredRight);
+        auto hintR = r.removeFromBottom (14);
+        drawLabel (g, hint, hintR, col::textDim, 10.5f, juce::Justification::centredLeft);
+        auto track = r.withSizeKeepingCentre (r.getWidth(), 12.0f);
+        g.setColour (col::track); g.fillRoundedRectangle (track, 6.0f);
+        if (bipolar)
+        {
+            const float mid = track.getCentreX();
+            const float w = track.getWidth() * 0.5f * juce::jlimit (-1.0f, 1.0f, value / range);
+            g.setColour (c); g.fillRoundedRectangle (w >= 0 ? juce::Rectangle<float> (mid, track.getY(), w, track.getHeight())
+                                                            : juce::Rectangle<float> (mid + w, track.getY(), -w, track.getHeight()), 6.0f);
+            g.setColour (col::textDim); g.fillRect (mid - 1.0f, track.getY() - 3, 2.0f, track.getHeight() + 6);
+        }
+        else
+        {
+            const float w = track.getWidth() * juce::jlimit (0.0f, 1.0f, value / range);
+            g.setColour (c); g.fillRoundedRectangle (track.withWidth (w), 6.0f);
+        }
+    };
+    bar ("Nivelador", utf8 ("Sube o baja tu voz hacia -18 dBFS antes de comprimir"), lev, 12.0f, true, col::pre);
+    bar ("Sala", utf8 ("Quita el sonido a habitación (180-350 Hz) solo cuando sobra"), room, 12.0f, false, col::bandMud);
+    bar ("Aspereza", utf8 ("Suaviza la dureza del micro (2,5-4,2 kHz) solo cuando aparece"), harsh, 12.0f, false, col::bandPres);
+}
+
 void TubeCurve::paint (juce::Graphics& g)
 {
     drawFrame (g, col::pre);

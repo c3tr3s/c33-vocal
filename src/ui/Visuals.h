@@ -137,6 +137,17 @@ private:
     float level = -60.0f, hold = -60.0f; int holdCounter = 0;
 };
 
+// Medidores del módulo CLEAN: nivelador, sala y aspereza
+class CleanMeters final : public Visual
+{
+public:
+    using Visual::Visual;
+    void update() override;
+    void paint (juce::Graphics&) override;
+private:
+    float lev = 0.0f, room = 0.0f, harsh = 0.0f;
+};
+
 // Colores de las 10 bandas del EQ de color (de cálidos a fríos)
 juce::Colour bandColour (int band);
 

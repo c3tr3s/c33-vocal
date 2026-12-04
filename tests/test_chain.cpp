@@ -206,13 +206,13 @@ int main()
     // 8. Mono
     std::printf ("[8] Mono\n");
     {
-        Params p = presets[2].p; p.mono = true;
+        Params p = presets[4].p; p.mono = true;
         VocalChain ch; ch.prepare (sr, 512);
         auto v = makeVoice (sr, 3.0); std::vector<float> L = v.sig, R = v.sig;
         run (ch, p, L, R, 120, 512);
         double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - R[i]));
         CHECK (d < 1e-6, "mono no es mono (%.6f)", d);
-        Params q = presets[2].p; VocalChain c2; c2.prepare (sr, 512);
+        Params q = presets[4].p; VocalChain c2; c2.prepare (sr, 512);
         std::vector<float> L2 = v.sig, R2 = v.sig; run (c2, q, L2, R2, 120, 512);
         double corrNum = 0, a = 0, b = 0; for (size_t i = 0; i < L2.size(); ++i) { corrNum += L2[i] * R2[i]; a += L2[i] * L2[i]; b += R2[i] * R2[i]; }
         std::printf ("  correlación L/R en Coros (ancho 0.9): %.2f\n", corrNum / std::sqrt (a * b));
@@ -311,14 +311,37 @@ int main()
     std::printf ("[14] CPU con ROA espacial\n");
     {
         auto v = makeVoice (sr, 30.0);
-        Params p = presets[4].p;
+        Params p = presets[6].p;
         VocalChain ch; ch.prepare (sr, 512);
         std::vector<float> L = v.sig, R = v.sig;
         const auto t0 = std::chrono::steady_clock::now();
         run (ch, p, L, R, 140, 512);
         const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
-        std::printf ("  %s: 30 s de audio en %.2f s (%.1f %% de un núcleo)\n", presets[4].name.c_str(), secs, 100.0 * secs / 30.0);
+        std::printf ("  %s: 30 s de audio en %.2f s (%.1f %% de un núcleo)\n", presets[6].name.c_str(), secs, 100.0 * secs / 30.0);
         CHECK (secs < 6.0, "demasiada CPU");
+    }
+
+
+    // 15. CLEAN: nivelador y bandas dinámicas
+    std::printf ("[15] CLEAN\n");
+    {
+        auto v = makeVoice (sr, 4.0, 21);
+        for (auto& x : v.sig) x *= 0.12f;                    // voz grabada muy baja (~ -30 dB)
+        Params p; p.hpf = 0; p.limOn = false; p.autoGain = false; p.leveler = 1.0f;
+        VocalChain ch; ch.prepare (sr, 512);
+        std::vector<float> L = v.sig, R = v.sig; run (ch, p, L, R, 120, 512);
+        auto activeRms = [&] (const std::vector<float>& x) { double s2 = 0; size_t n = 0; for (size_t i = (size_t) sr; i < x.size(); ++i) if (std::fabs (v.sig[i]) > 0.003f) { s2 += x[i] * x[i]; ++n; } return 10 * std::log10 (s2 / std::max<size_t> (n, 1)); };
+        std::printf ("  voz baja: %.1f dB -> con nivelador %.1f dB (objetivo ~ -18)\n", activeRms (v.sig), activeRms (L));
+        CHECK (activeRms (L) > activeRms (v.sig) + 6.0, "el nivelador no sube la voz baja");
+
+        // sala: una voz con 250 Hz exagerados pierde esa zona
+        std::vector<float> boom ((size_t) sr * 2);
+        for (size_t i = 0; i < boom.size(); ++i) boom[i] = 0.3f * (float) std::sin (2 * kPi * 250 * i / sr) + 0.1f * (float) std::sin (2 * kPi * 1500 * i / sr);
+        Params q; q.hpf = 0; q.limOn = false; q.autoGain = false; q.room = 0.8f;
+        VocalChain c2; c2.prepare (sr, 512); std::vector<float> L2 = boom, R2 = boom; run (c2, q, L2, R2, 120, 512);
+        std::printf ("  sala exagerada: %.1f dB -> %.1f dB, reducción %.1f dB\n", rmsDb (boom, (size_t) sr, boom.size()), rmsDb (L2, (size_t) sr, boom.size()), c2.getMeters().roomGr);
+        CHECK (c2.getMeters().roomGr > 3.0, "la banda de sala no actúa");
+        CHECK (rmsDb (L2, (size_t) sr, boom.size()) < rmsDb (boom, (size_t) sr, boom.size()) - 2.0, "no baja la zona de sala");
     }
 
     std::printf (failures == 0 ? "\nTODO OK\n" : "\n%d FALLOS\n", failures);

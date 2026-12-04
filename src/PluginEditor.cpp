@@ -76,27 +76,28 @@ class PreampView final : public ModuleView
 {
 public:
     explicit PreampView (C33VocalProcessor& p)
-        : ModuleView (p, "PREAMP", "Pone tu voz al nivel correcto y le da calidez de válvula.", col::pre, P::preOn)
+        : ModuleView (p, "CLEAN", "Arregla la toma antes de todo: nivel, sala y aspereza de un home studio.", col::pre, P::preOn)
     {
         meter = add<BigMeter> (proc, BigMeter::Kind::Input);
-        curve = add<TubeCurve> (proc);
+        clean = add<CleanMeters> (proc);
         input = add<Knob> (proc.apvts, P::input, "Entrada", "Sube o baja el volumen que entra al plugin.", col::pre);
+        lev = add<Knob> (proc.apvts, P::leveler, "Nivelador", "Iguala el volumen de tu voz hacia -18 dBFS (como el Auto-Level de Nectar).", col::pre);
         tube = add<Knob> (proc.apvts, P::tube, "Tube", "Saturación suave de válvula: calidez y densidad.", col::pre);
+        room = add<Knob> (proc.apvts, P::room, "Sala", "Quita el sonido a habitación sin tratar (180-350 Hz), solo cuando sobra.", col::bandMud);
+        harsh = add<Knob> (proc.apvts, P::harsh, "Aspereza", "Suaviza la dureza de micros baratos (2,5-4,2 kHz), solo cuando aparece.", col::bandPres);
     }
 private:
     void layout (juce::Rectangle<int> b) override
     {
-        meter->setBounds (b.removeFromTop (120));
-        b.removeFromTop (14);
-        auto right = b.removeFromRight (360);
-        curve->setBounds (b);
-        auto steps = right.removeFromBottom (110).reduced (16, 0);
-        caption (steps.removeFromTop (34), "1. Canta tu parte más fuerte");
-        caption (steps.removeFromTop (34), "2. Gira ENTRADA hasta la zona ideal");
-        caption (steps.removeFromTop (34), "3. Añade Tube al gusto");
-        row (right, { { input, kKnobW + 20 }, { tube, kKnobW + 20 } }, 30);
+        meter->setBounds (b.removeFromTop (112));
+        b.removeFromTop (12);
+        clean->setBounds (b.removeFromLeft (440));
+        b.removeFromLeft (16);
+        auto r1 = b.removeFromTop (b.getHeight() / 2);
+        row (r1, { { input, kKnobW }, { lev, kKnobW }, { tube, kKnobW } }, 30);
+        row (b, { { room, kKnobW }, { harsh, kKnobW } }, 30);
     }
-    BigMeter* meter; TubeCurve* curve; Knob* input; Knob* tube;
+    BigMeter* meter; CleanMeters* clean; Knob* input; Knob* lev; Knob* tube; Knob* room; Knob* harsh;
 };
 
 class EqView final : public ModuleView
@@ -109,6 +110,8 @@ public:
         hpf = add<Segmented> (proc.apvts, P::hpf, "Corte de graves en Hz (24 dB/oct): quita ruido, golpes y pops del micro.", col::bandHpf,
                               juce::StringArray { "Off", "60", "80", "100", "120", "150" });
         iron = add<Knob> (proc.apvts, P::iron, "Iron", "Saturación de transformador: densidad y armónicos, como un EQ de consola apretado.", col::eq);
+        dPres = add<Knob> (proc.apvts, P::dynPres, "Presencia+", "Presencia a 3,5 kHz que solo sube cuando cantas.", col::bandPres);
+        dAir = add<Knob> (proc.apvts, P::dynAir, "Aire+", "Aire arriba (12 kHz+) que solo sube cuando cantas: no levanta el ruido.", col::bandAir);
         const char* labels[10] = { "31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k" };
         const char* tips[10] = { "Sub (estante): casi nunca en voz.", "Grave profundo.", "Calidez y peso.", "Cuerpo / caja: bájalo si suena a habitación.",
                                  "Nasal / boxy.", "Medios: presencia de la voz hablada.", "Mordida y claridad.", "Presencia: la voz delante del beat.",
@@ -121,16 +124,16 @@ private:
     {
         spectrum->setBounds (b.removeFromTop (b.getHeight() - 200));
         b.removeFromTop (8);
-        auto left = b.removeFromLeft (230);
+        auto left = b.removeFromLeft (330);
         caption (left.removeFromTop (26).withTrimmedTop (8), "CORTE DE GRAVES (Hz)");
         hpf->setBounds (left.removeFromTop (38).reduced (0, 2));
-        left.removeFromTop (6);
-        iron->setBounds (left.withSizeKeepingCentre (kKnobW, kKnobH));
+        left.removeFromTop (4);
+        row (left, { { iron, 100 }, { dPres, 100 }, { dAir, 100 } }, 6);
         b.removeFromLeft (20);
         const int fw = b.getWidth() / 10;
         for (int i = 0; i < 10; ++i) faders[(size_t) i]->setBounds (b.getX() + i * fw, b.getY(), fw, b.getHeight());
     }
-    SpectrumEq* spectrum; Segmented* hpf; Knob* iron;
+    SpectrumEq* spectrum; Segmented* hpf; Knob* iron; Knob* dPres; Knob* dAir;
     std::array<Fader*, 10> faders {};
 };
 
@@ -148,6 +151,7 @@ public:
         attack = add<Knob> (proc.apvts, P::attack, "Ataque", "Rápido (1-3 ms): controla picos. Lento (10-30 ms): deja pasar el golpe de la consonante.", col::dyn);
         release = add<Knob> (proc.apvts, P::release, "Release", "Lo que tarda en soltar. Corto: más energía. Largo: más suave.", col::dyn);
         parallel = add<Knob> (proc.apvts, P::parallel, "Paralelo", "Compresión paralela (Nueva York): sube los detalles y la densidad sin perder pegada.", col::dyn);
+        opto = add<Knob> (proc.apvts, P::opto, "Opto", "Segunda etapa suave tipo LA-2A (15/150 ms, 2,5:1): pega la voz y le da cuerpo.", col::dyn);
         deess = add<Knob> (proc.apvts, P::deess, "De-esser", "Baja las eses y las tes (franja cian en el gráfico).", col::eq);
         essHz = add<Knob> (proc.apvts, P::deessFreq, "Eses Hz", "Dónde están las eses de tu voz (normalmente 5-8 kHz).", col::eq);
         tape = add<Knob> (proc.apvts, P::tape, "Tape", "Saturación de cinta: pega la voz y redondea los picos.", col::dyn);
@@ -165,10 +169,10 @@ private:
         auto r1 = b.removeFromTop (kKnobH);
         auto modeArea = r1.removeFromLeft (170);
         mode->setBounds (modeArea.withSizeKeepingCentre (160, 36));
-        row (r1, { { comp, kKnobW }, { ratio, kKnobW }, { attack, kKnobW }, { release, kKnobW }, { parallel, kKnobW } }, 10);
+        row (r1, { { comp, kKnobW }, { ratio, kKnobW }, { attack, kKnobW }, { release, kKnobW }, { parallel, kKnobW }, { opto, kKnobW } }, 4);
         row (b, { { deess, kKnobW }, { essHz, kKnobW }, { tape, kKnobW }, { gate, 112 }, { gateThr, kKnobW } }, 18);
     }
-    DynamicsHistory* history; CompressorCurve* curve; Knob* comp; Segmented* mode; Knob* ratio; Knob* attack; Knob* release; Knob* parallel;
+    DynamicsHistory* history; CompressorCurve* curve; Knob* comp; Segmented* mode; Knob* ratio; Knob* attack; Knob* release; Knob* parallel; Knob* opto;
     Knob* deess; Knob* essHz; Knob* tape; Toggle* gate; Knob* gateThr;
 };
 
@@ -341,7 +345,7 @@ void ChainStrip::refresh()
     const juce::StringArray flavNames { "Off", utf8 ("Saturación"), utf8 ("Teléfono") };
 
     const float inDb = juce::Decibels::gainToDecibels (proc.meterIn.load(), -60.0f);
-    blocks[0] = { "PREAMP", col::pre, inDb > -59.0f ? "Pico " + juce::String (juce::roundToInt (inDb)) + " dB" : utf8 ("Esperando voz"), f (P::preOn) > 0.5f };
+    blocks[0] = { "CLEAN", col::pre, inDb > -59.0f ? "Pico " + juce::String (juce::roundToInt (inDb)) + " dB" : utf8 ("Esperando voz"), f (P::preOn) > 0.5f };
     int bandsOn = 0; for (int b = 0; b < 10; ++b) bandsOn += std::fabs (f (P::eq[b])) > 0.05f;
     blocks[1] = { "EQ COLOR", col::eq, juce::String (bandsOn) + " bandas", f (P::eqOn) > 0.5f };
     blocks[2] = { "DYN", col::dyn, "Comp -" + juce::String (proc.meterComp.load(), 1) + " dB", f (P::dynOn) > 0.5f };
@@ -539,7 +543,7 @@ void C33VocalEditor::paint (juce::Graphics& g)
     g.drawText ("V O C A L", 79, 40, 120, 16, juce::Justification::centredLeft);
     g.setColour (col::textDim);
     g.setFont (font (11.0f));
-    g.drawText ("v0.4", 150, 20, 40, 16, juce::Justification::centredLeft);
+    g.drawText ("v0.5", 150, 20, 40, 16, juce::Justification::centredLeft);
 
     g.setColour (col::textDim);
     g.setFont (font (12.0f));

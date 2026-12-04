@@ -60,6 +60,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout C33VocalProcessor::createLay
     // PREAMP
     l.add (std::make_unique<APF> (v (input), "Entrada", NormalisableRange<float> (-24.0f, 24.0f, 0.1f), d.inputDb, dbAttr()));
     l.add (std::make_unique<APF> (v (tube), "Tube", NormalisableRange<float> (0.0f, 1.0f), d.tube, pctAttr()));
+    l.add (std::make_unique<APF> (v (leveler), "Nivelador", NormalisableRange<float> (0.0f, 1.0f), d.leveler, pctAttr()));
+    l.add (std::make_unique<APF> (v (room), "Sala", NormalisableRange<float> (0.0f, 1.0f), d.room, pctAttr()));
+    l.add (std::make_unique<APF> (v (harsh), "Aspereza", NormalisableRange<float> (0.0f, 1.0f), d.harsh, pctAttr()));
     // EQ
     l.add (std::make_unique<APC> (v (hpf), "Corte graves", juce::StringArray { "Off", "60 Hz", "80 Hz", "100 Hz", "120 Hz", "150 Hz" }, d.hpf));
     {
@@ -70,6 +73,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout C33VocalProcessor::createLay
             l.add (std::make_unique<APF> (v (eq[b]), names[b], NormalisableRange<float> (-12.0f, 12.0f, 0.5f), d.eq[(size_t) b], eqAttr));
     }
     l.add (std::make_unique<APF> (v (iron), "Iron", NormalisableRange<float> (0.0f, 1.0f), d.iron, pctAttr()));
+    l.add (std::make_unique<APF> (v (dynPres), "Presencia dinamica", NormalisableRange<float> (0.0f, 8.0f, 0.1f), d.dynPres, dbAttr()));
+    l.add (std::make_unique<APF> (v (dynAir), "Aire dinamico", NormalisableRange<float> (0.0f, 10.0f, 0.1f), d.dynAir, dbAttr()));
     // DYN
     l.add (std::make_unique<APF> (v (comp), "Comp", NormalisableRange<float> (0.0f, 1.0f), d.comp, pctAttr()));
     l.add (std::make_unique<APC> (v (compMode), "Modo comp", juce::StringArray { "Clean", "Punch" }, d.compMode));
@@ -84,6 +89,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout C33VocalProcessor::createLay
         l.add (std::make_unique<APF> (v (attack), "Ataque", NormalisableRange<float> (0.1f, 100.0f, 0.1f, 0.35f), d.attackMs, msAttr));
         l.add (std::make_unique<APF> (v (release), "Release", NormalisableRange<float> (10.0f, 1000.0f, 1.0f, 0.4f), d.releaseMs, msAttr));
         l.add (std::make_unique<APF> (v (parallel), "Paralelo", NormalisableRange<float> (0.0f, 1.0f), d.parallel, pctAttr()));
+        l.add (std::make_unique<APF> (v (opto), "Opto", NormalisableRange<float> (0.0f, 1.0f), d.opto, pctAttr()));
     }
     l.add (std::make_unique<APB> (v (gateOn), "Puerta", d.gateOn));
     l.add (std::make_unique<APF> (v (gateThr), "Umbral puerta", NormalisableRange<float> (-80.0f, -20.0f, 0.5f), d.gateThrDb, dbAttr()));
@@ -172,6 +178,8 @@ c33::Params C33VocalProcessor::readParams() const
     c33::Params p;
     p.preOn = getB (apvts, preOn); p.eqOn = getB (apvts, eqOn); p.dynOn = getB (apvts, dynOn);
     p.inputDb = getF (apvts, input); p.tube = getF (apvts, tube);
+    p.leveler = getF (apvts, leveler); p.room = getF (apvts, room); p.harsh = getF (apvts, harsh);
+    p.dynPres = getF (apvts, dynPres); p.dynAir = getF (apvts, dynAir); p.opto = getF (apvts, opto);
     p.hpf = getI (apvts, hpf); p.iron = getF (apvts, iron);
     for (int b = 0; b < 10; ++b) p.eq[(size_t) b] = getF (apvts, eq[b]);
     p.ratio = getF (apvts, ratio); p.attackMs = getF (apvts, attack); p.releaseMs = getF (apvts, release); p.parallel = getF (apvts, parallel);
@@ -310,6 +318,7 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     meterGate.store (m.gateOpen);
     meterParallel.store (m.parallelGr);
     meterDuck.store (m.duckDb);
+    meterOpto.store (m.optoGr); meterLeveler.store (m.levelerDb); meterRoom.store (m.roomGr); meterHarsh.store (m.harshGr);
 }
 
 //==============================================================================
@@ -323,6 +332,8 @@ void C33VocalProcessor::applyPreset (const c33::Params& p)
     };
     set (preOn, p.preOn ? 1.0f : 0.0f); set (eqOn, p.eqOn ? 1.0f : 0.0f); set (dynOn, p.dynOn ? 1.0f : 0.0f);
     set (input, p.inputDb); set (tube, p.tube);
+    set (leveler, p.leveler); set (room, p.room); set (harsh, p.harsh);
+    set (dynPres, p.dynPres); set (dynAir, p.dynAir); set (opto, p.opto);
     set (hpf, (float) p.hpf); set (iron, p.iron);
     for (int b = 0; b < 10; ++b) set (eq[b], p.eq[(size_t) b]);
     set (ratio, p.ratio); set (attack, p.attackMs); set (release, p.releaseMs); set (parallel, p.parallel);
