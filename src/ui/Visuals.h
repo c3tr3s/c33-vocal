@@ -38,10 +38,10 @@ public:
 
 private:
     static constexpr int order = 12, fftSize = 1 << order, numBins = fftSize / 2;
-    struct Node { const char* name; const char* paramX; const char* paramY; juce::Colour colour; double hz; float db; bool active; };
+    struct Node { juce::String name; const char* param; juce::Colour colour; double hz; float db; };
 
     void computeSpectrum (AudioTap& tapA, AudioTap* tapB, std::vector<float>& smoothed);
-    std::array<Node, 5> nodes() const;
+    std::array<Node, 10> nodes() const;
     float xForHz (double hz) const;
     double hzForX (float x) const;
     float yForDb (float db) const;
@@ -136,6 +136,22 @@ private:
     Kind kind;
     float level = -60.0f, hold = -60.0f; int holdCounter = 0;
 };
+
+// Diagrama de los FX de voz: pre-reverb (antes de la frase) o throw (después)
+class VocalFxDiagram final : public Visual
+{
+public:
+    enum class Kind { PreReverb, Throw };
+    VocalFxDiagram (C33VocalProcessor& p, Kind k) : Visual (p), kind (k) {}
+    void update() override;
+    void paint (juce::Graphics&) override;
+private:
+    Kind kind;
+    int lastCount = -1; float flash = 0.0f;
+};
+
+// Colores de las 10 bandas del EQ de color (de cálidos a fríos)
+juce::Colour bandColour (int band);
 
 // Curva del tube (preamp)
 class TubeCurve final : public Visual

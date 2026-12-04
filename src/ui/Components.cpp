@@ -209,6 +209,60 @@ void Knob::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
+                                    juce::Slider::SliderStyle, juce::Slider& s)
+{
+    const auto accent = juce::Colour ((juce::uint32) (juce::int64) s.getProperties().getWithDefault ("accent", (juce::int64) col::gold.getARGB()));
+    const auto r = juce::Rectangle<int> (x, y, w, h).toFloat();
+    const float cx = r.getCentreX();
+    const float midY = r.getY() + r.getHeight() * 0.5f;
+    // carril
+    g.setColour (col::track);
+    g.fillRoundedRectangle (cx - 3.0f, r.getY(), 6.0f, r.getHeight(), 3.0f);
+    // marcas cada 6 dB
+    g.setColour (col::edge.brighter (0.2f));
+    for (int k = 0; k <= 4; ++k)
+    {
+        const float yy = r.getY() + r.getHeight() * (float) k / 4.0f;
+        g.drawHorizontalLine ((int) yy, cx - (k == 2 ? 12.0f : 8.0f), cx + (k == 2 ? 12.0f : 8.0f));
+    }
+    // relleno desde el centro
+    const float top = std::min (pos, midY), bottom = std::max (pos, midY);
+    g.setColour (accent.withAlpha (s.isEnabled() ? 0.9f : 0.3f));
+    g.fillRoundedRectangle (cx - 3.0f, top, 6.0f, bottom - top, 3.0f);
+    // tirador
+    const auto thumb = juce::Rectangle<float> (cx - 14.0f, pos - 7.0f, 28.0f, 14.0f);
+    g.setColour (col::panel2.brighter (0.35f));
+    g.fillRoundedRectangle (thumb, 4.0f);
+    g.setColour (accent);
+    g.drawRoundedRectangle (thumb, 4.0f, 1.4f);
+    g.fillRect (thumb.withSizeKeepingCentre (16.0f, 2.0f));
+}
+
+Fader::Fader (juce::AudioProcessorValueTreeState& s, const juce::String& paramId, const juce::String& l, const char* tip, juce::Colour accent)
+    : slider (juce::Slider::LinearVertical, juce::Slider::TextBoxBelow), label (l), attachment (s, paramId, slider)
+{
+    slider.getProperties().set ("accent", (juce::int64) accent.getARGB());
+    slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    slider.setColour (juce::Slider::textBoxTextColourId, col::text);
+    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 18);
+    slider.setTooltip (utf8 (tip));
+    if (auto* p = s.getParameter (paramId))
+        slider.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+    addAndMakeVisible (slider);
+}
+
+void Fader::resized() { slider.setBounds (getLocalBounds().withTrimmedTop (18)); }
+
+void Fader::paint (juce::Graphics& g)
+{
+    g.setColour (col::textDim.brighter (0.3f));
+    g.setFont (font (12.0f, true));
+    g.drawText (label, getLocalBounds().removeFromTop (16), juce::Justification::centred);
+}
+
+//==============================================================================
 Toggle::Toggle (juce::AudioProcessorValueTreeState& s, const juce::String& paramId, const char* n, const char* tip, juce::Colour accent)
     : attachment (s, paramId, button)
 {

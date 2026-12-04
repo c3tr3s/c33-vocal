@@ -41,7 +41,7 @@ int main (int argc, char** argv)
     proc->setStateInformation (state.getData(), (int) state.getSize());
     const float comp = p->apvts.getRawParameterValue ("comp")->load();
     std::printf ("estado recuperado: preset %d, comp %.2f\n", proc->getCurrentProgram(), comp);
-    if (proc->getCurrentProgram() != 3 || std::fabs (comp - 0.7f) > 0.01f) { ++failures; std::printf ("  FALLO en el estado\n"); }
+    if (proc->getCurrentProgram() != 3 || std::fabs (comp - 0.45f) > 0.01f) { ++failures; std::printf ("  FALLO en el estado\n"); }
 
     // Bypass: salida = entrada retrasada
     if (auto* bp = proc->getBypassParameter()) bp->setValueNotifyingHost (1.0f);
@@ -55,7 +55,7 @@ int main (int argc, char** argv)
     // Interfaz: una captura por módulo, con voz sintética sonando
     {
         if (auto* bp = proc->getBypassParameter()) bp->setValueNotifyingHost (0.0f);
-        proc->setCurrentProgram (0);
+        proc->setCurrentProgram (3); if (auto* pp = p->apvts.getParameter ("preRevOn")) pp->setValueNotifyingHost (1.0f);
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorAndMakeActive());
         auto* editor = dynamic_cast<C33VocalEditor*> (ed.get());
         juce::File dir (argc > 1 ? argv[1] : ".");
@@ -82,8 +82,8 @@ int main (int argc, char** argv)
             }
             proc->processBlock (buf, midi);
         };
-        const char* names[] = { "preamp", "eq", "dyn", "space", "flavor", "salida" };
-        for (int m = 0; m < 6; ++m)
+        const char* names[] = { "preamp", "eq", "dyn", "flavor", "space", "fx", "salida" };
+        for (int m = 0; m < 7; ++m)
         {
             editor->showModule (m);
             for (int k = 0; k < 90; ++k) { feed (1600); juce::MessageManager::getInstance()->runDispatchLoopUntil (34); }

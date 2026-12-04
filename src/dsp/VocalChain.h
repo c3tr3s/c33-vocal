@@ -1,12 +1,15 @@
 // C33 Vocal — la cadena completa
-// Entrada → Preamp (Tube) → HPF → Puerta → EQ (Lodo, Cuerpo, Presencia) → Compresor
-// → De-esser → Tape → Aire → Flavor → Doblador → envíos de Reverb y Delay (con ducking)
-// → Mono opcional → Limitador → Salida
+// Entrada → Preamp (Tube) → Corte de graves → Puerta → EQ de color (10 bandas + Iron)
+// → Compresor (+ paralelo) → De-esser → Tape → Color FX → Ancho estéreo → Auto nivel
+// → [Pre-reverb con lookahead] → envíos de Reverb, Delay y Throw → Mono → Limitador → Salida
 #pragma once
 #include "Basics.h"
 #include "Dynamics.h"
 #include "Space.h"
 #include "Mapping.h"
+#include "Color.h"
+#include "Convolver.h"
+#include "Throw.h"
 
 namespace c33
 {
@@ -14,17 +17,21 @@ struct Params
 {
     bool preOn = true, eqOn = true, dynOn = true;   // encendido por módulo
     // PREAMP
-    float inputDb = 0.0f, tube = 0.0f, air = 0.0f; int airFreq = 1;    // 0: 8k, 1: 12k, 2: 16k
-    // EQ
+    float inputDb = 0.0f, tube = 0.0f;
+    // EQ DE COLOR
     int hpf = 2;                                                        // 0 off, 60, 80, 100, 120, 150
-    float mud = 0.0f, body = 0.0f, presence = 0.0f;                     // body y presence en -1..1
+    std::array<float, map::colorBands> eq {};                           // dB por banda (31 Hz ... 16 kHz)
+    float iron = 0.0f;
     // DYN
-    float comp = 0.0f; int compMode = 0;                                // 0 Clean, 1 Punch
+    float comp = 0.0f; int compMode = 0;                                // 0 Clean (RMS), 1 Punch (pico)
+    float ratio = 3.0f, attackMs = 10.0f, releaseMs = 120.0f, parallel = 0.0f;
     float deess = 0.0f, deessFreq = 6500.0f, tape = 0.0f;
     bool gateOn = false; float gateThrDb = -50.0f;
     // FLAVOR
     int flavorMode = 0; float flavorDrive = 0.3f, flavorMix = 0.0f;     // 0 Off, 1 Saturación, 2 Teléfono
     float width = 0.0f; bool mono = false;
+    bool preRevOn = false; float preRevAmount = 0.4f; int preRevLength = 1; float preRevTone = 0.5f;
+    bool throwOn = false; int throwType = 0; float throwAmount = 0.5f, throwSens = 0.5f;
     // SPACE
     bool revOn = false; int revType = 1; float revSend = 0.2f, revSize = 0.5f, revTone = 0.5f, revDuck = 0.4f;
     bool dlyOn = false; int dlyDiv = 0; float dlySend = 0.15f, dlyFb = 0.3f, dlyTone = 0.5f, dlyDuck = 0.5f; bool dlyPing = false;
@@ -36,6 +43,7 @@ struct Params
 struct Meters
 {
     float inPeak = 0.0f, outPeak = 0.0f, compGr = 0.0f, deessGr = 0.0f, limGr = 0.0f, gateOpen = 1.0f, autoGainDb = 0.0f;
+    float parallelGr = 0.0f, preRevPeak = 0.0f, throwPeak = 0.0f; int throwCount = 0; bool phraseActive = false;
 };
 
 class VocalChain
@@ -45,7 +53,9 @@ public:
     {
         sr = sampleRate;
         (void) maxBlock;
-        comp.prepare (sr); deesser.prepare (sr); gate.prepare (sr); limiter.prepare (sr);
+        comp.prepare (sr); parComp.prepare (sr); deesser.prepare (sr); gate.prepare (sr); limiter.prepare (sr);
+        colorEq.prepare (sr); preRev.prepare (sr); phraseThrow.prepare (sr);
+        lookL.prepare (preRev.getLatency() + 8); lookR.prepare (preRev.getLatency() + 8);
         reverb.prepare (sr); delay.prepare (sr); doubler.prepare (sr);
         dc.prepare (sr);
         flavorLevel.prepare (sr);
@@ -57,17 +67,19 @@ public:
 
     void reset()
     {
-        for (auto* b : { &hpf1, &hpf2, &mudF, &bodyF, &presF, &airF, &tapeLP, &phHP1, &phHP2, &phLP1, &phLP2 }) b->reset();
-        comp.reset(); deesser.reset(); gate.reset(); limiter.reset();
+        for (auto* b : { &hpf1, &hpf2, &tapeLP, &phHP1, &phHP2, &phLP1, &phLP2 }) b->reset();
+        comp.reset(); parComp.reset(); deesser.reset(); gate.reset(); limiter.reset();
+        colorEq.reset(); preRev.reset(); phraseThrow.reset(); lookL.reset(); lookR.reset();
         reverb.reset(); delay.reset(); doubler.reset();
         tubeSat.reset(); tapeSat.reset(); flavSat.reset();
-        for (auto* s : { &sMud, &sBody, &sPres, &sAir, &sTube, &sTape })
+        for (auto* s : { &sTube, &sTape, &sPar })
             s->initialised = false;
-        lastHpf = -1; lastAirFreq = -1; lastDeessFreq = -1.0f; lastFlavorMode = -1;
+        lastHpf = -1; lastDeessFreq = -1.0f; lastFlavorMode = -1;
         agIn = agOut = 0.0f; agGain = 1.0f; agTarget = 1.0f;
     }
 
-    int getLatencySamples() const { return limiter.getLatency(); }
+    int getLatencySamples() const { return limiter.getLatency() + (preRevActive ? preRev.getLatency() : 0); }
+    int getMaxLatencySamples() const { return limiter.getLatency() + preRev.getLatency(); }
     const Meters& getMeters() const { return meters; }
 
     void process (float* L, float* R, int n, const Params& p, double bpm)
@@ -76,6 +88,7 @@ public:
         updateBlock (p, n, bpm);
 
         float inPk = 0.0f, outPk = 0.0f, gateMin = 1.0f;
+        preRevPk = 0.0f; throwPk = 0.0f;
 
         for (int i = 0; i < n; ++i)
         {
@@ -108,18 +121,25 @@ public:
                 l *= g; r *= g;
             }
 
-            // EQ
-            if (p.eqOn)
-            {
-                l = presF.process (bodyF.process (mudF.process (l, 0), 0), 0);
-                r = presF.process (bodyF.process (mudF.process (r, 1), 1), 1);
-            }
+            // EQ de color
+            if (p.eqOn) colorEq.process (l, r);
 
-            // Compresor
-            if (p.dynOn && compOn)
+            // Compresor + compresión paralela (estilo Nueva York)
+            if (p.dynOn && (compOn || parAmt > 0.001f))
             {
-                const float g = comp.process (std::max (std::fabs (l), std::fabs (r)));
-                l *= g; r *= g;
+                const float det = std::max (std::fabs (l), std::fabs (r));
+                float pl = 0.0f, pr = 0.0f;
+                if (parAmt > 0.001f)
+                {
+                    const float pg = parComp.process (det) * parMakeup;
+                    pl = l * pg; pr = r * pg;
+                }
+                if (compOn)
+                {
+                    const float g = comp.process (det);
+                    l *= g; r *= g;
+                }
+                l += parAmt * pl; r += parAmt * pr;
             }
 
             // De-esser
@@ -134,9 +154,6 @@ public:
                 l += tapeAmt * (wl - l);
                 r += tapeAmt * (wr - r);
             }
-
-            // Aire
-            if (p.eqOn) { l = airF.process (l, 0); r = airF.process (r, 1); }
 
             // FLAVOR
             if (flavorActive)
@@ -160,19 +177,13 @@ public:
                 r += flavorMixV * (wr - r);
             }
 
-            // Doblador / ancho
-            const float w = widthV;
-            if (w > 0.001f)
+            // Ancho estéreo: solo se añade "lado" (L-R) a partir del doblador.
+            // En mono el lado desaparece, así que no hay fase ni efecto flanger al sumar.
             {
                 float vL, vR;
                 doubler.process (0.5f * (l + r), vL, vR);
-                const float norm = 1.0f / (1.0f + 0.3f * w);
-                l = (l + 0.75f * w * vL) * norm;
-                r = (r + 0.75f * w * vR) * norm;
-            }
-            else
-            {
-                float vL, vR; doubler.process (0.5f * (l + r), vL, vR);   // mantiene la línea viva
+                const float side = 0.6f * widthV * (vL - vR);
+                l += side; r -= side;
             }
 
             // Auto nivel: compensa lo que la cadena sube o baja respecto a la entrada
@@ -183,11 +194,22 @@ public:
                 if (p.autoGain)
                 {
                     if (agIn > 1.0e-5f && agOut > 1.0e-7f)            // solo cuando hay voz (> -50 dB)
-                        agTarget = std::clamp (std::sqrt (agIn / agOut), 0.25f, 4.0f);
+                        agTarget = std::clamp (std::sqrt (agIn / agOut), 0.5f, 2.0f);   // como mucho ±6 dB
                 }
                 else agTarget = 1.0f;
                 agGain = agTarget + agSmooth * (agGain - agTarget);
                 l *= agGain; r *= agGain;
+            }
+
+            // Pre-reverb: la voz se retrasa (lookahead) y la reverb invertida crece antes de cada frase
+            float prL = 0.0f, prR = 0.0f;
+            if (preRevActive)
+            {
+                preRev.process (0.5f * (l + r) * preRevGain, prL, prR);
+                lookL.push (l); lookR.push (r);
+                l = lookL.readInt (preRev.getLatency() + 1);
+                r = lookR.readInt (preRev.getLatency() + 1);
+                preRevPk = std::max (preRevPk, std::max (std::fabs (prL), std::fabs (prR)));
             }
 
             // Envíos con ducking (la voz seca baja los efectos mientras suena)
@@ -210,6 +232,15 @@ public:
                 l += dlL * dg; r += dlR * dg;
             }
 
+            if (throwActive)
+            {
+                float tl, tr;
+                phraseThrow.process (dryMono, tl, tr);
+                l += tl; r += tr;
+                throwPk = std::max (throwPk, std::max (std::fabs (tl), std::fabs (tr)));
+            }
+            l += prL; r += prR;
+
             if (p.mono) { const float m = 0.5f * (l + r); l = m; r = m; }
 
             const float og = outGain.next();
@@ -228,6 +259,9 @@ public:
         meters.limGr = p.limOn ? limiter.grDb : 0.0f;
         meters.gateOpen = (p.dynOn && p.gateOn) ? gateMin : 1.0f;
         meters.autoGainDb = gainToDb (agGain);
+        meters.parallelGr = (p.dynOn && parAmt > 0.001f) ? parComp.grDb : 0.0f;
+        meters.preRevPeak = preRevPk; meters.throwPeak = throwPk;
+        meters.throwCount = phraseThrow.getTriggerCount(); meters.phraseActive = phraseThrow.isPhraseActive();
     }
 
 private:
@@ -253,25 +287,24 @@ private:
             lastHpf = p.hpf;
         }
 
-        // EQ (ganancias suavizadas por bloque)
-        const float mudDb  = map::mudDb (sMud.next (clamp01 (p.mud), n, sr));
-        const float bodyDb = map::bodyDb (sBody.next (std::clamp (p.body, -1.0f, 1.0f), n, sr));
-        const float presDb = map::presDb (sPres.next (std::clamp (p.presence, -1.0f, 1.0f), n, sr));
-        mudF.set (makeBiquad (FilterType::Peak, sr, map::mudHz, map::mudQ, mudDb));
-        bodyF.set (makeBiquad (FilterType::LowShelf, sr, map::bodyHz, map::bodyQ, bodyDb));
-        presF.set (makeBiquad (FilterType::Peak, sr, map::presHz, map::presQ, presDb));
+        // EQ de color
+        colorEq.update (p.eq, p.iron, n);
 
-        const float airDb = map::airDb (sAir.next (clamp01 (p.air), n, sr));
-        airF.set (makeBiquad (FilterType::HighShelf, sr, map::airHz (p.airFreq), map::airQ, airDb));
-
-        // Compresor
+        // Compresor principal
         compOn = p.comp > 0.001f;
-        const float a = clamp01 (p.comp);
-        comp.thr = map::compThreshold (a);
-        if (p.compMode == 1) { comp.ratio = 5.0f; comp.rmsMode = false; comp.setTimes (2.0f, 70.0f); }
-        else                 { comp.ratio = 3.0f; comp.rmsMode = true;  comp.setTimes (8.0f, 140.0f); }
+        comp.thr = map::compThreshold (clamp01 (p.comp));
+        comp.ratio = std::clamp (p.ratio, 1.0f, 20.0f);
+        comp.rmsMode = p.compMode == 0;
+        comp.setTimes (std::clamp (p.attackMs, 0.1f, 100.0f), std::clamp (p.releaseMs, 10.0f, 1000.0f));
         comp.knee = 6.0f;
-        comp.makeup = 0.55f * (-comp.thr - 10.0f) * (1.0f - 1.0f / comp.ratio);
+        comp.makeup = 0.5f * (-comp.thr - 10.0f) * (1.0f - 1.0f / comp.ratio);
+
+        // Compresión paralela: muy aplastada y mezclada por debajo
+        parAmt = sPar.next (clamp01 (p.parallel), n, sr);
+        parComp.thr = -36.0f; parComp.ratio = 10.0f; parComp.knee = 3.0f; parComp.rmsMode = false;
+        parComp.setTimes (1.0f, 90.0f);
+        parComp.makeup = 0.0f;
+        parMakeup = dbToGain (12.0f);
 
         // De-esser
         deesser.amount = clamp01 (p.deess);
@@ -304,6 +337,13 @@ private:
         revDuckV = clamp01 (p.revDuck);
         reverb.setParams (p.revType, clamp01 (p.revSize), clamp01 (p.revTone));
 
+        // FX de voz
+        preRevActive = p.preRevOn;
+        preRevGain = p.preRevAmount * p.preRevAmount * 2.0f;
+        preRev.setParams (p.preRevLength, clamp01 (p.preRevTone));
+        throwActive = p.throwOn;
+        phraseThrow.setParams (p.throwType, p.throwAmount, p.throwSens, bpm, p.dlyDiv, std::max (0.25f, p.dlyFb), clamp01 (p.dlyTone));
+
         dlyActive = p.dlyOn;
         dlyGain = p.dlySend * p.dlySend * 1.2f;
         dlyDuckV = clamp01 (p.dlyDuck);
@@ -311,21 +351,24 @@ private:
     }
 
     double sr = 48000.0;
-    Biquad hpf1, hpf2, mudF, bodyF, presF, airF, tapeLP, phHP1, phHP2, phLP1, phLP2;
-    Compressor comp; DeEsser deesser; Gate gate; Limiter limiter;
+    Biquad hpf1, hpf2, tapeLP, phHP1, phHP2, phLP1, phLP2;
+    Compressor comp, parComp; DeEsser deesser; Gate gate; Limiter limiter;
+    ColorEq colorEq; PreReverb preRev; PhraseThrow phraseThrow; DelayLine lookL, lookR;
     Reverb reverb; TempoDelay delay; Doubler doubler;
     DcBlocker dc;
     TanhAA tubeSat, tapeSat, flavSat;
     AutoLevel flavorLevel;
     EnvelopeFollower duckEnv;
     GainRamp inGain, outGain;
-    BlockSmoother sMud, sBody, sPres, sAir, sTube, sTape;
+    BlockSmoother sTube, sTape, sPar;
 
-    int lastHpf = -1, lastAirFreq = -1, lastFlavorMode = -1, flavorMode = 0;
+    int lastHpf = -1, lastFlavorMode = -1, flavorMode = 0;
     float lastDeessFreq = -1.0f;
     bool hpfOn = false, compOn = false, flavorActive = false, revActive = false, dlyActive = false;
     float tubeAmt = 0, tapeAmt = 0, flavDrive = 1, flavorMixV = 0, widthV = 0;
     float revGain = 0, revDuckV = 0, dlyGain = 0, dlyDuckV = 0;
+    bool preRevActive = false, throwActive = false;
+    float parAmt = 0, parMakeup = 1, preRevGain = 0, preRevPk = 0, throwPk = 0;
     float agIn = 0, agOut = 0, agGain = 1, agTarget = 1, agMeasure = 0, agSmooth = 0;
     Meters meters;
 };

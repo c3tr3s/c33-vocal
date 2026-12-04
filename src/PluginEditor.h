@@ -59,7 +59,7 @@ private:
     juce::Rectangle<float> powerRect (int i) const;
     void togglePower (int i);
     C33VocalProcessor& proc;
-    std::array<Block, 6> blocks;
+    std::array<Block, 7> blocks;
     int hover = -1;
 };
 }

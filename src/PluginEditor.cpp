@@ -102,43 +102,51 @@ class EqView final : public ModuleView
 {
 public:
     explicit EqView (C33VocalProcessor& p)
-        : ModuleView (p, "EQ", "Esculpe el tono: limpia graves, quita lodo y da brillo. Arrastra los puntos.", col::eq, P::eqOn)
+        : ModuleView (p, "EQ COLOR", "EQ de color de 10 bandas: da carácter y presencia. Lo quirúrgico, en tu Pro-Q.", col::eq, P::eqOn)
     {
         spectrum = add<SpectrumEq> (proc);
-        hpf = add<Segmented> (proc.apvts, P::hpf, "1 · Corte de graves: quita ruido, golpes y pops del micro.", col::bandHpf);
-        body = add<Knob> (proc.apvts, P::body, "Cuerpo", "2 · Graves de la voz (190 Hz): más peso o más fina.", col::bandBody, true);
-        mud = add<Knob> (proc.apvts, P::mud, "Lodo", "3 · Quita el sonido a caja o a habitación (340 Hz).", col::bandMud);
-        pres = add<Knob> (proc.apvts, P::presence, "Presencia", "4 · Empuja la voz al frente de la mezcla (3.2 kHz).", col::bandPres, true);
-        air = add<Knob> (proc.apvts, P::air, "Aire", "5 · Brillo arriba para que la voz respire.", col::bandAir);
-        airFreq = add<Segmented> (proc.apvts, P::airFreq, "Frecuencia del Aire", col::bandAir, juce::StringArray { "8k", "12k", "16k" });
-        body->setDotColour (col::bandBody); mud->setDotColour (col::bandMud); pres->setDotColour (col::bandPres); air->setDotColour (col::bandAir);
+        hpf = add<Segmented> (proc.apvts, P::hpf, "Corte de graves en Hz (24 dB/oct): quita ruido, golpes y pops del micro.", col::bandHpf,
+                              juce::StringArray { "Off", "60", "80", "100", "120", "150" });
+        iron = add<Knob> (proc.apvts, P::iron, "Iron", "Saturación de transformador: densidad y armónicos, como un EQ de consola apretado.", col::eq);
+        const char* labels[10] = { "31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k" };
+        const char* tips[10] = { "Sub (estante): casi nunca en voz.", "Grave profundo.", "Calidez y peso.", "Cuerpo / caja: bájalo si suena a habitación.",
+                                 "Nasal / boxy.", "Medios: presencia de la voz hablada.", "Mordida y claridad.", "Presencia: la voz delante del beat.",
+                                 "Brillo y definición (cuidado con las eses).", "Aire (estante): brillo arriba, como Fresh Air." };
+        for (int b = 0; b < 10; ++b)
+            faders[(size_t) b] = add<Fader> (proc.apvts, P::eq[b], juce::String (labels[b]), tips[b], bandColour (b));
     }
 private:
     void layout (juce::Rectangle<int> b) override
     {
-        spectrum->setBounds (b.removeFromTop (b.getHeight() - 150));
-        b.removeFromTop (10);
-        auto left = b.removeFromLeft (310);
-        caption (left.removeFromTop (30).withTrimmedTop (14), "1 · CORTE DE GRAVES");
-        hpf->setBounds (left.removeFromTop (40).reduced (0, 2));
-        auto right = b.removeFromRight (180);
-        caption (right.removeFromTop (30).withTrimmedTop (14), "FRECUENCIA DEL AIRE");
-        airFreq->setBounds (right.removeFromTop (40).reduced (0, 2));
-        row (b, { { body, kKnobW }, { mud, kKnobW }, { pres, kKnobW }, { air, kKnobW } }, 18);
+        spectrum->setBounds (b.removeFromTop (b.getHeight() - 200));
+        b.removeFromTop (8);
+        auto left = b.removeFromLeft (230);
+        caption (left.removeFromTop (26).withTrimmedTop (8), "CORTE DE GRAVES (Hz)");
+        hpf->setBounds (left.removeFromTop (38).reduced (0, 2));
+        left.removeFromTop (6);
+        iron->setBounds (left.withSizeKeepingCentre (kKnobW, kKnobH));
+        b.removeFromLeft (20);
+        const int fw = b.getWidth() / 10;
+        for (int i = 0; i < 10; ++i) faders[(size_t) i]->setBounds (b.getX() + i * fw, b.getY(), fw, b.getHeight());
     }
-    SpectrumEq* spectrum; Segmented* hpf; Segmented* airFreq; Knob* body; Knob* mud; Knob* pres; Knob* air;
+    SpectrumEq* spectrum; Segmented* hpf; Knob* iron;
+    std::array<Fader*, 10> faders {};
 };
 
 class DynView final : public ModuleView
 {
 public:
     explicit DynView (C33VocalProcessor& p)
-        : ModuleView (p, "DYN", "Controla el volumen de la voz: estable, sin eses y con cuerpo de cinta.", col::dyn, P::dynOn)
+        : ModuleView (p, "DYN", "Compresor con control total + compresión paralela integrada, de-esser, cinta y puerta.", col::dyn, P::dynOn)
     {
         history = add<DynamicsHistory> (proc);
         curve = add<CompressorCurve> (proc);
-        comp = add<Knob> (proc.apvts, P::comp, "Comp", "Cuánto se comprime. El volumen se compensa solo.", col::dyn);
-        mode = add<Segmented> (proc.apvts, P::compMode, "Clean: suave y uniforme. Punch: rápido y agresivo, ideal para trap.", col::dyn);
+        comp = add<Knob> (proc.apvts, P::comp, "Comp", "Cuánto se comprime (baja el umbral). El volumen se compensa solo.", col::dyn);
+        mode = add<Segmented> (proc.apvts, P::compMode, "Clean: detecta el nivel medio, más natural. Punch: detecta picos, más agresivo.", col::dyn);
+        ratio = add<Knob> (proc.apvts, P::ratio, "Ratio", "Cuánto aplasta por encima del umbral. 2-4: natural. 6+: muy controlado.", col::dyn);
+        attack = add<Knob> (proc.apvts, P::attack, "Ataque", "Rápido (1-3 ms): controla picos. Lento (10-30 ms): deja pasar el golpe de la consonante.", col::dyn);
+        release = add<Knob> (proc.apvts, P::release, "Release", "Lo que tarda en soltar. Corto: más energía. Largo: más suave.", col::dyn);
+        parallel = add<Knob> (proc.apvts, P::parallel, "Paralelo", "Compresión paralela (Nueva York): sube los detalles y la densidad sin perder pegada.", col::dyn);
         deess = add<Knob> (proc.apvts, P::deess, "De-esser", "Baja las eses y las tes (franja cian en el gráfico).", col::eq);
         essHz = add<Knob> (proc.apvts, P::deessFreq, "Eses Hz", "Dónde están las eses de tu voz (normalmente 5-8 kHz).", col::eq);
         tape = add<Knob> (proc.apvts, P::tape, "Tape", "Saturación de cinta: pega la voz y redondea los picos.", col::dyn);
@@ -148,25 +156,19 @@ public:
 private:
     void layout (juce::Rectangle<int> b) override
     {
-        auto top = b.removeFromTop (b.getHeight() - 160);
+        auto top = b.removeFromTop (b.getHeight() - 2 * kKnobH - 8);
         curve->setBounds (top.removeFromRight (top.getHeight()));
         top.removeFromRight (12);
         history->setBounds (top);
-        b.removeFromTop (12);
-
-        auto compArea = b.removeFromLeft (330);
-        auto modeCol = compArea.removeFromRight (180);
-        comp->setBounds (compArea.withSizeKeepingCentre (kKnobW + 20, kKnobH));
-        caption (modeCol.removeFromTop (44).withTrimmedTop (22), "MODO");
-        mode->setBounds (modeCol.removeFromTop (40).reduced (0, 2));
-
-        auto gateArea = b.removeFromRight (250);
-        auto gcol = gateArea.removeFromLeft (120);
-        gate->setBounds (gcol.withSizeKeepingCentre (112, 32));
-        gateThr->setBounds (gateArea.withSizeKeepingCentre (kKnobW, kKnobH));
-        row (b, { { deess, kKnobW }, { essHz, kKnobW }, { tape, kKnobW } }, 10);
+        b.removeFromTop (8);
+        auto r1 = b.removeFromTop (kKnobH);
+        auto modeArea = r1.removeFromLeft (170);
+        mode->setBounds (modeArea.withSizeKeepingCentre (160, 36));
+        row (r1, { { comp, kKnobW }, { ratio, kKnobW }, { attack, kKnobW }, { release, kKnobW }, { parallel, kKnobW } }, 10);
+        row (b, { { deess, kKnobW }, { essHz, kKnobW }, { tape, kKnobW }, { gate, 112 }, { gateThr, kKnobW } }, 18);
     }
-    DynamicsHistory* history; CompressorCurve* curve; Knob* comp; Segmented* mode; Knob* deess; Knob* essHz; Knob* tape; Toggle* gate; Knob* gateThr;
+    DynamicsHistory* history; CompressorCurve* curve; Knob* comp; Segmented* mode; Knob* ratio; Knob* attack; Knob* release; Knob* parallel;
+    Knob* deess; Knob* essHz; Knob* tape; Toggle* gate; Knob* gateThr;
 };
 
 class SpaceView final : public ModuleView
@@ -246,6 +248,44 @@ private:
     SaturationCurve* sat; Segmented* mode; Knob* drive; Knob* mix; StereoField* field; Knob* width; Toggle* mono;
 };
 
+class FxView final : public ModuleView
+{
+public:
+    explicit FxView (C33VocalProcessor& p)
+        : ModuleView (p, "FX DE VOZ", "Efectos de canción automáticos: pre-reverb antes de la frase y throw al acabarla.", juce::Colour (0xff4fd6c8))
+    {
+        const auto pre = juce::Colour (0xff4fd6c8), thr = juce::Colour (0xffff9f43);
+        preDiag = add<VocalFxDiagram> (proc, VocalFxDiagram::Kind::PreReverb);
+        preOn = add<Toggle> (proc.apvts, P::preRevOn, "Pre-reverb", "Reverb al revés que sube justo antes de cada frase.", pre);
+        preLen = add<Segmented> (proc.apvts, P::preRevLength, "Cuánto antes empieza a subir.", pre);
+        preAmt = add<Knob> (proc.apvts, P::preRevAmount, "Cantidad", "Volumen de la pre-reverb.", pre);
+        preTone = add<Knob> (proc.apvts, P::preRevTone, "Tono", "Oscura o brillante.", pre);
+
+        thrDiag = add<VocalFxDiagram> (proc, VocalFxDiagram::Kind::Throw);
+        thrOn = add<Toggle> (proc.apvts, P::throwOn, "Throw", "Al acabar cada frase, la última palabra se manda al eco o a la reverb.", thr);
+        thrType = add<Segmented> (proc.apvts, P::throwType, "Qué se lanza al acabar la frase.", thr);
+        thrAmt = add<Knob> (proc.apvts, P::throwAmount, "Cantidad", "Volumen del throw.", thr);
+        thrSens = add<Knob> (proc.apvts, P::throwSens, "Sensib.", "Alta: salta con silencios más cortos (más throws). Baja: solo al final de frases largas.", thr);
+    }
+private:
+    void layout (juce::Rectangle<int> b) override
+    {
+        auto left = b.removeFromLeft (b.getWidth() / 2 - 8);
+        b.removeFromLeft (16);
+        auto half = [&] (juce::Rectangle<int> r, Visual* vis, Toggle* t, Segmented* sg, Knob* k1, Knob* k2)
+        {
+            vis->setBounds (r.removeFromTop (r.getHeight() - 186));
+            r.removeFromTop (10);
+            row (r.removeFromTop (40), { { t, 140 }, { sg, 270 } }, 12);
+            row (r, { { k1, kKnobW + 10 }, { k2, kKnobW + 10 } }, 40);
+        };
+        half (left, preDiag, preOn, preLen, preAmt, preTone);
+        half (b, thrDiag, thrOn, thrType, thrAmt, thrSens);
+    }
+    VocalFxDiagram* preDiag; Toggle* preOn; Segmented* preLen; Knob* preAmt; Knob* preTone;
+    VocalFxDiagram* thrDiag; Toggle* thrOn; Segmented* thrType; Knob* thrAmt; Knob* thrSens;
+};
+
 class OutView final : public ModuleView
 {
 public:
@@ -297,7 +337,7 @@ private:
 juce::Rectangle<float> ChainStrip::blockRect (int i) const
 {
     const float gap = 26.0f;
-    const float w = ((float) getWidth() - gap * 5.0f) / 6.0f;
+    const float w = ((float) getWidth() - gap * 6.0f) / 7.0f;
     return { (float) i * (w + gap), 0.0f, w, (float) getHeight() };
 }
 
@@ -311,27 +351,30 @@ void ChainStrip::refresh()
 {
     auto& s = proc.apvts;
     auto f = [&] (const char* id) { return s.getRawParameterValue (id)->load(); };
-    const juce::StringArray hpfNames { "sin corte", "60 Hz", "80 Hz", "100 Hz", "120 Hz", "150 Hz" };
+    const juce::StringArray hpfNames { "sin corte", "HPF 60", "HPF 80", "HPF 100", "HPF 120", "HPF 150" };
     const juce::StringArray revNames { "Room", "Plate", "Hall" }, divNames { "1/4", "1/8", "1/8.", "1/16", "1/4.", "1/2" };
     const juce::StringArray flavNames { "Off", utf8 ("Saturación"), utf8 ("Teléfono") };
 
     const float inDb = juce::Decibels::gainToDecibels (proc.meterIn.load(), -60.0f);
     blocks[0] = { "PREAMP", col::pre, inDb > -59.0f ? "Pico " + juce::String (juce::roundToInt (inDb)) + " dB" : utf8 ("Esperando voz"), f (P::preOn) > 0.5f };
-    blocks[1] = { "EQ", col::eq, "Corte " + hpfNames[juce::roundToInt (f (P::hpf))], f (P::eqOn) > 0.5f };
+    int bandsOn = 0; for (int b = 0; b < 10; ++b) bandsOn += std::fabs (f (P::eq[b])) > 0.05f;
+    blocks[1] = { "EQ COLOR", col::eq, juce::String (bandsOn) + " bandas activas", f (P::eqOn) > 0.5f };
     blocks[2] = { "DYN", col::dyn, "Comp -" + juce::String (proc.meterComp.load(), 1) + " dB", f (P::dynOn) > 0.5f };
+    const int fm = juce::roundToInt (f (P::flavorMode));
+    blocks[3] = { "FLAVOR", col::flavor, flavNames[fm] + " · " + juce::String (juce::roundToInt (f (P::width) * 100)) + "%", fm > 0 || f (P::width) > 0.01f };
     const bool rev = f (P::revOn) > 0.5f, dly = f (P::dlyOn) > 0.5f;
     juce::String sp = (rev ? revNames[juce::roundToInt (f (P::revType))] : juce::String()) + (rev && dly ? " + " : "")
-                      + (dly ? "Eco " + divNames[juce::roundToInt (f (P::dlyDiv))] : juce::String());
-    blocks[3] = { "SPACE", col::space, sp.isEmpty() ? juce::String ("Seca") : sp, rev || dly };
-    const int fm = juce::roundToInt (f (P::flavorMode));
-    blocks[4] = { "FLAVOR", col::flavor, flavNames[fm] + " · Ancho " + juce::String (juce::roundToInt (f (P::width) * 100)) + "%", fm > 0 || f (P::width) > 0.01f };
-    blocks[5] = { "SALIDA", col::out, "Lim -" + juce::String (proc.meterLim.load(), 1) + " dB", f (P::limOn) > 0.5f };
+                      + (dly ? divNames[juce::roundToInt (f (P::dlyDiv))] : juce::String());
+    blocks[4] = { "SPACE", col::space, sp.isEmpty() ? juce::String ("Seca") : sp, rev || dly };
+    const bool pr = f (P::preRevOn) > 0.5f, th = f (P::throwOn) > 0.5f;
+    blocks[5] = { "FX", juce::Colour (0xff4fd6c8), pr && th ? utf8 ("Pre + Throw") : pr ? utf8 ("Pre-reverb") : th ? utf8 ("Throw") : utf8 ("Apagado"), pr || th };
+    blocks[6] = { "SALIDA", col::out, "Lim -" + juce::String (proc.meterLim.load(), 1) + " dB", f (P::limOn) > 0.5f };
     repaint();
 }
 
 void ChainStrip::paint (juce::Graphics& g)
 {
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 7; ++i)
     {
         const auto& b = blocks[(size_t) i];
         const auto r = blockRect (i);
@@ -365,7 +408,7 @@ void ChainStrip::paint (juce::Graphics& g)
         g.drawLine (pr.getCentreX(), pr.getCentreY() - 7.0f, pr.getCentreX(), pr.getCentreY() - 1.0f, 1.6f);
 
         // flecha al siguiente módulo
-        if (i < 5)
+        if (i < 6)
         {
             const float ax = r.getRight() + 6.0f, ay = r.getCentreY();
             juce::Path arrow;
@@ -388,15 +431,16 @@ void ChainStrip::togglePower (int i)
         case 0: setB (P::preOn, ! getB (P::preOn)); break;
         case 1: setB (P::eqOn, ! getB (P::eqOn)); break;
         case 2: setB (P::dynOn, ! getB (P::dynOn)); break;
-        case 3: { const bool any = getB (P::revOn) || getB (P::dlyOn); setB (P::revOn, ! any); setB (P::dlyOn, ! any); break; }
-        case 4:
+        case 3:
         {
             auto* m = s.getParameter (P::flavorMode);
             const bool on = s.getRawParameterValue (P::flavorMode)->load() > 0.5f;
             m->setValueNotifyingHost (m->convertTo0to1 (on ? 0.0f : 1.0f));
             break;
         }
-        case 5: setB (P::limOn, ! getB (P::limOn)); break;
+        case 4: { const bool any = getB (P::revOn) || getB (P::dlyOn); setB (P::revOn, ! any); setB (P::dlyOn, ! any); break; }
+        case 5: { const bool any = getB (P::preRevOn) || getB (P::throwOn); setB (P::preRevOn, false); setB (P::throwOn, ! any); break; }
+        case 6: setB (P::limOn, ! getB (P::limOn)); break;
         default: break;
     }
     refresh();
@@ -404,7 +448,7 @@ void ChainStrip::togglePower (int i)
 
 void ChainStrip::mouseDown (const juce::MouseEvent& e)
 {
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 7; ++i)
     {
         if (powerRect (i).expanded (4.0f).contains (e.position)) { togglePower (i); return; }
         if (blockRect (i).contains (e.position)) { if (onSelect) onSelect (i); return; }
@@ -414,7 +458,7 @@ void ChainStrip::mouseDown (const juce::MouseEvent& e)
 void ChainStrip::mouseMove (const juce::MouseEvent& e)
 {
     int h = -1;
-    for (int i = 0; i < 6; ++i) if (blockRect (i).contains (e.position)) h = i;
+    for (int i = 0; i < 7; ++i) if (blockRect (i).contains (e.position)) h = i;
     if (h != hover) { hover = h; repaint(); }
     setMouseCursor (h >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
@@ -428,8 +472,9 @@ C33VocalEditor::C33VocalEditor (C33VocalProcessor& p)
     views.push_back (std::make_unique<PreampView> (proc));
     views.push_back (std::make_unique<EqView> (proc));
     views.push_back (std::make_unique<DynView> (proc));
-    views.push_back (std::make_unique<SpaceView> (proc));
     views.push_back (std::make_unique<FlavorView> (proc));
+    views.push_back (std::make_unique<SpaceView> (proc));
+    views.push_back (std::make_unique<FxView> (proc));
     views.push_back (std::make_unique<OutView> (proc));
     for (auto& v : views) addChildComponent (*v);
 
@@ -486,7 +531,7 @@ void C33VocalEditor::refreshPresetBox()
 void C33VocalEditor::timerCallback()
 {
     views[(size_t) current]->updateVisuals();
-    if (current == 5) views[(size_t) current]->repaint();
+    if (current == 6) views[(size_t) current]->repaint();
     static int tick = 0;
     if (++tick % 3 == 0) chain.refresh();
 }
@@ -506,7 +551,7 @@ void C33VocalEditor::paint (juce::Graphics& g)
     g.drawText ("V O C A L", 79, 40, 120, 16, juce::Justification::centredLeft);
     g.setColour (col::textDim);
     g.setFont (font (11.0f));
-    g.drawText ("v0.2", 150, 20, 40, 16, juce::Justification::centredLeft);
+    g.drawText ("v0.3", 150, 20, 40, 16, juce::Justification::centredLeft);
 
     g.setColour (col::textDim);
     g.setFont (font (12.0f));

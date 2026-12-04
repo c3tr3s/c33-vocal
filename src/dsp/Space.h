@@ -153,8 +153,12 @@ struct TempoDelay
     void setParams (double bpm, int division, float fb, float newTone, bool pp)
     {
         // 0: 1/4, 1: 1/8, 2: 1/8 con puntillo, 3: 1/16, 4: 1/4 con puntillo, 5: 1/2
-        const double secs = map::delaySeconds (bpm, division);
-        timeSamples = (float) (secs * sr);
+        setTime (map::delaySeconds (bpm, division), fb, newTone, pp);
+    }
+
+    void setTime (double secs, float fb, float newTone, bool pp)
+    {
+        timeSamples = (float) (std::min (secs, 2.0) * sr);
         feedback = std::clamp (fb, 0.0f, 0.92f);
         pingPong = pp;
         if (std::fabs (newTone - tone) > 1.0e-3f || ! filtersReady)

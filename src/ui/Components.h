@@ -48,6 +48,8 @@ public:
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
     void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
 };
 
 // Knob grande con nombre, valor y color del módulo
@@ -63,6 +65,19 @@ public:
 private:
     juce::String name;
     juce::Colour dot { juce::Colours::transparentBlack };
+    juce::AudioProcessorValueTreeState::SliderAttachment attachment;
+};
+
+// Fader vertical con cero en el centro (EQ de color)
+class Fader final : public juce::Component
+{
+public:
+    Fader (juce::AudioProcessorValueTreeState&, const juce::String& paramId, const juce::String& label, const char* tip, juce::Colour accent);
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    juce::Slider slider;
+private:
+    juce::String label;
     juce::AudioProcessorValueTreeState::SliderAttachment attachment;
 };
 

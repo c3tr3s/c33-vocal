@@ -31,15 +31,20 @@ namespace ParamID
 {
     inline constexpr auto preOn = "preOn", eqOn = "eqOn", dynOn = "dynOn";
     // PREAMP
-    inline constexpr auto input = "input", tube = "tube", air = "air", airFreq = "airFreq";
+    inline constexpr auto input = "input", tube = "tube";
     // EQ
-    inline constexpr auto hpf = "hpf", mud = "mud", body = "body", presence = "presence";
+    inline constexpr auto hpf = "hpf", iron = "iron";
+    inline constexpr const char* eq[10] = { "eq31", "eq63", "eq125", "eq250", "eq500", "eq1k", "eq2k", "eq4k", "eq8k", "eq16k" };
     // DYN
     inline constexpr auto comp = "comp", compMode = "compMode", deess = "deess", deessFreq = "deessFreq",
-                          tape = "tape", gateOn = "gateOn", gateThr = "gateThr";
+                          tape = "tape", gateOn = "gateOn", gateThr = "gateThr",
+                          ratio = "ratio", attack = "attack", release = "release", parallel = "parallel";
     // FLAVOR
     inline constexpr auto flavorMode = "flavorMode", flavorDrive = "flavorDrive", flavorMix = "flavorMix",
                           width = "width", mono = "mono";
+    // FX de voz
+    inline constexpr auto preRevOn = "preRevOn", preRevAmount = "preRevAmount", preRevLength = "preRevLength", preRevTone = "preRevTone",
+                          throwOn = "throwOn", throwType = "throwType", throwAmount = "throwAmount", throwSens = "throwSens";
     // SPACE
     inline constexpr auto revOn = "revOn", revType = "revType", revSend = "revSend", revSize = "revSize",
                           revTone = "revTone", revDuck = "revDuck";
@@ -50,7 +55,7 @@ namespace ParamID
                           bypass = "bypass";
 }
 
-class C33VocalProcessor final : public juce::AudioProcessor
+class C33VocalProcessor final : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     C33VocalProcessor();
@@ -87,7 +92,9 @@ public:
     // Medidores para la interfaz (escritos en el hilo de audio)
     AudioTap tapPre, tapPostL, tapPostR;
     std::atomic<double> currentBpm { 120.0 };
-    std::atomic<float> meterGate { 1.0f };
+    std::atomic<float> meterGate { 1.0f }, meterParallel { 0.0f }, meterPreRev { 0.0f }, meterThrow { 0.0f };
+    std::atomic<int> throwCount { 0 };
+    std::atomic<bool> phraseActive { false };
     std::atomic<float> meterIn { 0.0f }, meterOut { 0.0f }, meterComp { 0.0f }, meterDeess { 0.0f },
                        meterLim { 0.0f }, meterAuto { 0.0f };
 
@@ -96,6 +103,9 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    void handleAsyncUpdate() override { setLatencySamples (pendingLatency.load()); }
+    std::atomic<int> pendingLatency { 0 };
+    int reportedLatency = -1;
     c33::Params readParams() const;
     void applyPreset (const c33::Params& p);
 

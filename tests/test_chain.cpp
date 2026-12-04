@@ -242,6 +242,83 @@ int main()
         CHECK (rmsDb (L, (size_t) (sr * 18)) < -80, "la cola no se apaga");
     }
 
+
+    // 11. EQ de color: la ganancia en el centro de cada banda es la pedida
+    std::printf ("[11] EQ de color\n");
+    {
+        for (int band : { 2, 4, 6, 7 })
+        {
+            Params p; p.hpf = 0; p.limOn = false; p.autoGain = false; p.eq[(size_t) band] = 6.0f;
+            VocalChain ch; ch.prepare (sr, 512);
+            const double f = map::colorHz (band);
+            std::vector<float> L (48000), R;
+            for (size_t i = 0; i < L.size(); ++i) L[i] = 0.1f * (float) std::sin (2 * kPi * f * (double) i / sr);
+            R = L; auto in = L;
+            run (ch, p, L, R, 120, 512);
+            const double g = rmsDb (L, 24000, 48000) - rmsDb (in, 24000, 48000);
+            std::printf ("  %6.0f Hz +6 dB -> %+.2f dB\n", f, g);
+            CHECK (std::fabs (g - 6.0) < 0.6, "banda %d mal (%.2f dB)", band, g);
+        }
+    }
+
+    // 12. Pre-reverb: aparece energía ANTES de la frase y la latencia es la declarada
+    std::printf ("[12] Pre-reverb\n");
+    {
+        Params p; p.hpf = 0; p.limOn = false; p.autoGain = false; p.preRevOn = true; p.preRevAmount = 0.8f; p.preRevLength = 2;
+        VocalChain ch; ch.prepare (sr, 512);
+        auto v = makeVoice (sr, 1.0);
+        std::vector<float> L ((size_t) (sr * 5), 0.0f);
+        const size_t onset = (size_t) (sr * 2);
+        std::copy (v.sig.begin(), v.sig.end(), L.begin() + (long) onset);
+        std::vector<float> R = L;
+        run (ch, p, L, R, 120, 512);
+        const int lat = ch.getLatencySamples();
+        const size_t outOnset = onset + (size_t) lat;
+        const double before = rmsDb (L, outOnset - (size_t) (0.3 * sr), outOnset - 200);
+        const double way = rmsDb (L, outOnset - (size_t) (1.6 * sr), outOnset - (size_t) (1.3 * sr));
+        const double voice = rmsDb (L, outOnset, outOnset + (size_t) (0.3 * sr));
+        std::printf ("  latencia %d muestras (%.2f s)\n  0.3 s antes de la frase: %.1f dB  | 1.5 s antes: %.1f dB  | voz: %.1f dB\n",
+                     lat, lat / sr, before, way, voice);
+        CHECK (before > way + 20.0, "la pre-reverb no crece antes de la frase");
+        CHECK (before < voice, "la pre-reverb tapa la voz");
+        p.preRevOn = false; VocalChain c2; c2.prepare (sr, 512); std::vector<float> a (1024), b (1024); c2.process (a.data(), b.data(), 1024, p, 120);
+        CHECK (c2.getLatencySamples() == 71, "latencia sin pre-reverb incorrecta");
+    }
+
+    // 13. Throw: se dispara una vez por frase, nunca en mitad
+    std::printf ("[13] Throw\n");
+    {
+        Params p; p.hpf = 0; p.autoGain = false; p.throwOn = true; p.throwType = 2; p.throwAmount = 0.8f;
+        VocalChain ch; ch.prepare (sr, 512);
+        // 3 frases de 2 s separadas por 1.5 s de silencio
+        std::vector<float> L ((size_t) (sr * 12), 0.0f);
+        for (int ph = 0; ph < 3; ++ph) { auto v = makeVoice (sr, 2.0, 10 + (unsigned) ph); std::copy (v.sig.begin(), v.sig.end(), L.begin() + (long) (sr * (0.5 + 3.5 * ph))); }
+        std::vector<float> R = L, dry = L;
+        int counts[3] = {}; size_t pos = 0;
+        while (pos < L.size()) { int n = (int) std::min<size_t> (512, L.size() - pos); ch.process (L.data() + pos, R.data() + pos, n, p, 120); pos += (size_t) n;
+            for (int k = 0; k < 3; ++k) if (pos > (size_t) (sr * (2.5 + 3.5 * k + 1.0)) && counts[k] == 0) counts[k] = ch.getMeters().throwCount; }
+        std::printf ("  disparos tras cada frase: %d, %d, %d\n", counts[0], counts[1], counts[2]);
+        CHECK (counts[0] == 1 && counts[1] == 2 && counts[2] == 3, "el throw no se dispara una vez por frase");
+        // en el silencio tras la frase hay eco
+        const double gapWithThrow = rmsDb (L, (size_t) (sr * 2.8), (size_t) (sr * 3.8));
+        std::printf ("  nivel en el hueco tras la 1a frase: %.1f dB\n", gapWithThrow);
+        CHECK (gapWithThrow > -50.0, "no se oye el throw");
+    }
+
+    // 14. CPU con todo encendido
+    std::printf ("[14] CPU con pre-reverb y throw\n");
+    {
+        auto v = makeVoice (sr, 30.0);
+        Params p = presets[3].p; p.preRevOn = true; p.throwOn = true; p.throwType = 2;
+        VocalChain ch; ch.prepare (sr, 512);
+        std::vector<float> L = v.sig, R = v.sig;
+        const auto t0 = std::chrono::steady_clock::now();
+        run (ch, p, L, R, 140, 512);
+        const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
+        std::printf ("  30 s de audio en %.2f s (%.1f %% de un núcleo)\n", secs, 100.0 * secs / 30.0);
+        CHECK (secs < 6.0, "demasiada CPU");
+    }
+
     std::printf (failures == 0 ? "\nTODO OK\n" : "\n%d FALLOS\n", failures);
     return failures == 0 ? 0 : 1;
 }

@@ -2,6 +2,7 @@
 #include "../dsp/Mapping.h"
 #include "../dsp/Basics.h"
 #include "../dsp/Dynamics.h"
+#include "../dsp/Color.h"
 
 namespace c33ui
 {
@@ -122,16 +123,20 @@ float SpectrumEq::yForSpectrum (float db) const
     return p.getBottom() - juce::jlimit (0.0f, 1.0f, (db + 90.0f) / 84.0f) * p.getHeight();
 }
 
-std::array<SpectrumEq::Node, 5> SpectrumEq::nodes() const
+juce::Colour bandColour (int band)
 {
-    const int hpf = paramI (ParamID::hpf);
-    return {{
-        { "Corte graves", ParamID::hpf, nullptr, col::bandHpf, hpf > 0 ? c33::map::hpfHz (hpf) : 35.0, 0.0f, hpf > 0 },
-        { "Cuerpo", nullptr, ParamID::body, col::bandBody, c33::map::bodyHz, c33::map::bodyDb (param (ParamID::body)), true },
-        { "Lodo", nullptr, ParamID::mud, col::bandMud, c33::map::mudHz, c33::map::mudDb (param (ParamID::mud)), true },
-        { "Presencia", nullptr, ParamID::presence, col::bandPres, c33::map::presHz, c33::map::presDb (param (ParamID::presence)), true },
-        { "Aire", ParamID::airFreq, ParamID::air, col::bandAir, c33::map::airHz (paramI (ParamID::airFreq)), c33::map::airDb (param (ParamID::air)), true },
-    }};
+    const juce::uint32 c[10] = { 0xffff6b6b, 0xffff8a3d, 0xfff5b942, 0xffe8d84a, 0xff9be15d,
+                                 0xff4fd6a0, 0xff35c9f2, 0xff5b8cff, 0xff9b7bff, 0xffd77bff };
+    return juce::Colour (c[juce::jlimit (0, 9, band)]);
+}
+
+std::array<SpectrumEq::Node, 10> SpectrumEq::nodes() const
+{
+    std::array<Node, 10> ns;
+    const char* names[10] = { "31", "63", "125", "250", "500", "1k", "2k", "4k", "8k", "16k" };
+    for (int b = 0; b < 10; ++b)
+        ns[(size_t) b] = { juce::String (names[b]), ParamID::eq[b], bandColour (b), c33::map::colorHz (b), param (ParamID::eq[b]) };
+    return ns;
 }
 
 float SpectrumEq::eqResponseDb (double hz) const
@@ -146,10 +151,11 @@ float SpectrumEq::eqResponseDb (double hz) const
         db += biquadMagDb (makeBiquad (FilterType::HighPass, sr, m::hpfHz (hpf), 0.5412), hz, sr);
         db += biquadMagDb (makeBiquad (FilterType::HighPass, sr, m::hpfHz (hpf), 1.3066), hz, sr);
     }
-    db += biquadMagDb (makeBiquad (FilterType::Peak, sr, m::mudHz, m::mudQ, m::mudDb (param (ParamID::mud))), hz, sr);
-    db += biquadMagDb (makeBiquad (FilterType::LowShelf, sr, m::bodyHz, m::bodyQ, m::bodyDb (param (ParamID::body))), hz, sr);
-    db += biquadMagDb (makeBiquad (FilterType::Peak, sr, m::presHz, m::presQ, m::presDb (param (ParamID::presence))), hz, sr);
-    db += biquadMagDb (makeBiquad (FilterType::HighShelf, sr, m::airHz (paramI (ParamID::airFreq)), m::airQ, m::airDb (param (ParamID::air))), hz, sr);
+    for (int b = 0; b < m::colorBands; ++b)
+    {
+        const float g = param (ParamID::eq[b]);
+        if (std::fabs (g) > 0.01f) db += biquadMagDb (m::colorCoeffs (b, g, sr), hz, sr);
+    }
     return db;
 }
 
@@ -229,123 +235,86 @@ void SpectrumEq::paint (juce::Graphics& g)
         g.strokePath (curve, juce::PathStrokeType (2.2f));
     }
 
-    // nodos
+    // nodos (uno por banda)
     const auto ns = nodes();
     for (int i = 0; i < (int) ns.size(); ++i)
     {
         const auto& n = ns[(size_t) i];
         const float x = xForHz (n.hz);
-        const float y = i == 0 ? yForDb (std::max (-14.0f, eqResponseDb (n.hz))) : yForDb (n.db);
+        const float y = yForDb (n.db);
         const bool hot = (i == hover || i == dragging);
-        const float r = hot ? 10.0f : 8.0f;
-        g.setColour (n.colour.withAlpha (n.active ? 0.25f : 0.1f));
-        g.fillEllipse (x - r - 4, y - r - 4, 2 * (r + 4), 2 * (r + 4));
-        g.setColour (n.active ? n.colour : n.colour.withAlpha (0.4f));
+        const bool on = std::fabs (n.db) > 0.05f;
+        const float r = hot ? 9.0f : 7.0f;
+        if (on || hot)
+        {
+            g.setColour (n.colour.withAlpha (0.22f));
+            g.fillEllipse (x - r - 4, y - r - 4, 2 * (r + 4), 2 * (r + 4));
+        }
+        g.setColour (on ? n.colour : n.colour.withAlpha (0.35f));
         g.fillEllipse (x - r, y - r, 2 * r, 2 * r);
-        g.setColour (col::bg);
-        g.setFont (font (11.0f, true));
-        g.drawText (juce::String (i + 1), juce::Rectangle<float> (x - r, y - r, 2 * r, 2 * r), juce::Justification::centred);
-
         if (hot)
         {
-            juce::String value;
-            if (i == 0) value = n.active ? juce::String ((int) n.hz) + " Hz" : juce::String ("Off");
-            else if (i == 4) value = juce::String ((int) (n.hz / 1000)) + " kHz  " + (n.db >= 0 ? "+" : "") + juce::String (n.db, 1) + " dB";
-            else value = (n.db >= 0 ? "+" : "") + juce::String (n.db, 1) + " dB";
-            auto box = juce::Rectangle<float> (x - 70, y - 46, 140, 30);
-            if (box.getY() < p.getY()) box.setY (y + 16);
+            const juce::String value = n.name + " Hz   " + (n.db >= 0 ? "+" : "") + juce::String (n.db, 1) + " dB";
+            auto box = juce::Rectangle<float> (x - 70, y - 44, 140, 28);
+            if (box.getY() < p.getY()) box.setY (y + 14);
             box = box.constrainedWithin (p);
             g.setColour (col::bg.withAlpha (0.92f));
             g.fillRoundedRectangle (box, 6.0f);
             g.setColour (n.colour);
             g.drawRoundedRectangle (box, 6.0f, 1.0f);
-            drawLabel (g, juce::String (n.name) + "  " + value, box, col::text, 11.5f);
+            drawLabel (g, value, box, col::text, 11.5f);
         }
     }
 
     if (! paramB (ParamID::eqOn))
         drawLabel (g, "EQ APAGADO", p.withHeight (30), col::textDim, 13.0f);
 
-    drawLabel (g, utf8 ("Gris: tu voz · Cian: después de C33 · Arrastra los puntos"), juce::Rectangle<float> (p).removeFromTop (18).withTrimmedLeft (8),
+    drawLabel (g, utf8 ("Gris: tu voz · Cian: después de C33 · Arrastra un punto arriba o abajo"), juce::Rectangle<float> (p).removeFromTop (18).withTrimmedLeft (8),
                col::textDim, 11.0f, juce::Justification::centredLeft);
 }
 
 void SpectrumEq::mouseMove (const juce::MouseEvent& e)
 {
     const auto ns = nodes();
-    int best = -1; float bestD = 18.0f;
+    int best = -1; float bestD = 22.0f;
     for (int i = 0; i < (int) ns.size(); ++i)
     {
-        const float x = xForHz (ns[(size_t) i].hz);
-        const float y = i == 0 ? yForDb (std::max (-14.0f, eqResponseDb (ns[(size_t) i].hz))) : yForDb (ns[(size_t) i].db);
-        const float d = e.position.getDistanceFrom ({ x, y });
+        const float d = std::fabs (e.position.x - xForHz (ns[(size_t) i].hz));
         if (d < bestD) { bestD = d; best = i; }
     }
     if (best != hover) { hover = best; repaint(); }
-    setMouseCursor (hover >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (hover >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
 }
 
 void SpectrumEq::mouseDown (const juce::MouseEvent& e)
 {
     mouseMove (e);
     dragging = hover;
-    if (dragging < 0) return;
-    const auto n = nodes()[(size_t) dragging];
-    for (auto* id : { n.paramX, n.paramY })
-        if (id != nullptr) if (auto* prm = proc.apvts.getParameter (id)) prm->beginChangeGesture();
+    if (dragging >= 0)
+        if (auto* prm = proc.apvts.getParameter (ParamID::eq[dragging])) prm->beginChangeGesture();
+    mouseDrag (e);
 }
 
 void SpectrumEq::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragging < 0) return;
-    auto set = [this] (const char* id, float v)
-    {
-        if (auto* prm = proc.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->convertTo0to1 (v));
-    };
-    const double hz = hzForX (e.position.x);
-    const float db = dbForY (e.position.y);
-    switch (dragging)
-    {
-        case 0:
-        {
-            int best = 0; double bd = 1e9;
-            if (hz >= 45.0)
-                for (int i = 1; i <= 5; ++i) { const double d = std::fabs (std::log (hz / c33::map::hpfHz (i))); if (d < bd) { bd = d; best = i; } }
-            set (ParamID::hpf, (float) best);
-            break;
-        }
-        case 1: set (ParamID::body, c33::map::bodyFromDb (db)); break;
-        case 2: set (ParamID::mud, c33::map::mudFromDb (db)); break;
-        case 3: set (ParamID::presence, c33::map::presFromDb (db)); break;
-        case 4:
-        {
-            int best = 0; double bd = 1e9;
-            for (int i = 0; i < 3; ++i) { const double d = std::fabs (std::log (hz / c33::map::airHz (i))); if (d < bd) { bd = d; best = i; } }
-            set (ParamID::airFreq, (float) best);
-            set (ParamID::air, c33::map::airFromDb (db));
-            break;
-        }
-        default: break;
-    }
+    if (auto* prm = proc.apvts.getParameter (ParamID::eq[dragging]))
+        prm->setValueNotifyingHost (prm->convertTo0to1 (juce::jlimit (-12.0f, 12.0f, std::round (dbForY (e.position.y) * 2.0f) / 2.0f)));
     repaint();
 }
 
 void SpectrumEq::mouseUp (const juce::MouseEvent&)
 {
-    if (dragging < 0) return;
-    const auto n = nodes()[(size_t) dragging];
-    for (auto* id : { n.paramX, n.paramY })
-        if (id != nullptr) if (auto* prm = proc.apvts.getParameter (id)) prm->endChangeGesture();
+    if (dragging >= 0)
+        if (auto* prm = proc.apvts.getParameter (ParamID::eq[dragging])) prm->endChangeGesture();
     dragging = -1;
 }
 
 void SpectrumEq::mouseDoubleClick (const juce::MouseEvent& e)
 {
     mouseMove (e);
-    if (hover < 0) return;
-    const auto n = nodes()[(size_t) hover];
-    for (auto* id : { n.paramX, n.paramY })
-        if (id != nullptr) if (auto* prm = proc.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->getDefaultValue());
+    if (hover >= 0)
+        if (auto* prm = proc.apvts.getParameter (ParamID::eq[hover])) prm->setValueNotifyingHost (prm->getDefaultValue());
 }
 
 //==============================================================================
@@ -462,7 +431,7 @@ void CompressorCurve::paint (juce::Graphics& g)
     g.drawLine (px (-60), py (-60), px (0), py (0), 1.0f);
 
     const bool on = paramB (ParamID::dynOn) && param (ParamID::comp) > 0.001f;
-    c33::Compressor c; c.thr = c33::map::compThreshold (param (ParamID::comp)); c.ratio = c33::map::compRatio (paramI (ParamID::compMode)); c.knee = 6.0f;
+    c33::Compressor c; c.thr = c33::map::compThreshold (param (ParamID::comp)); c.ratio = param (ParamID::ratio); c.knee = 6.0f;
     juce::Path curve;
     for (int i = 0; i <= 120; ++i)
     {
@@ -751,6 +720,121 @@ void BigMeter::paint (juce::Graphics& g)
     else
         msg = utf8 ("Pico ") + juce::String (hold, 1) + " dB";
     drawLabel (g, msg, top, (kind == Kind::Input && hold >= -12.0f && hold <= -4.0f) ? col::flavor : col::text, 13.0f, juce::Justification::centredLeft);
+}
+
+void VocalFxDiagram::update()
+{
+    const int c = proc.throwCount.load();
+    if (lastCount >= 0 && c != lastCount) flash = 1.0f;
+    lastCount = c;
+    flash = std::max (0.0f, flash - 0.04f);
+    repaint();
+}
+
+void VocalFxDiagram::paint (juce::Graphics& g)
+{
+    const bool pre = kind == Kind::PreReverb;
+    const auto accent = pre ? juce::Colour (0xff4fd6c8) : juce::Colour (0xffff9f43);
+    drawFrame (g, accent);
+    auto area = getLocalBounds().toFloat().reduced (14.0f, 10.0f);
+    auto top = area.removeFromTop (18);
+    auto bottom = area.removeFromBottom (18);
+    const bool on = paramB (pre ? ParamID::preRevOn : ParamID::throwOn);
+    const auto c = on ? accent : col::textDim;
+    const float base = area.getBottom() - 4.0f;
+    const float h = area.getHeight() - 12.0f;
+
+    // dos frases de voz
+    auto phrase = [&] (float x0, float x1)
+    {
+        juce::Path pth;
+        pth.startNewSubPath (x0, base);
+        for (int i = 0; i <= 40; ++i)
+        {
+            const float t = (float) i / 40.0f;
+            const float amp = 0.55f + 0.35f * std::sin (t * 19.0f) * std::sin (t * 3.0f);
+            pth.lineTo (x0 + (x1 - x0) * t, base - h * 0.75f * amp * std::min (1.0f, std::min (t, 1.0f - t) * 12.0f));
+        }
+        pth.lineTo (x1, base); pth.closeSubPath();
+        g.setColour (col::text.withAlpha (0.85f));
+        g.fillPath (pth);
+    };
+    const float w = area.getWidth();
+    const float p1a = area.getX() + w * 0.30f, p1b = area.getX() + w * 0.52f;
+    const float p2a = area.getX() + w * 0.75f, p2b = area.getX() + w * 0.95f;
+
+    if (pre)
+    {
+        const int len = paramI (ParamID::preRevLength);
+        const float amount = param (ParamID::preRevAmount);
+        const float span = w * (0.10f + 0.08f * (float) len);
+        for (float start : { p1a, p2a })
+        {
+            juce::Path swell;
+            swell.startNewSubPath (start - span * 1.6f, base);
+            for (int i = 0; i <= 60; ++i)
+            {
+                const float t = (float) i / 60.0f;
+                const float x = start - span * 1.6f * (1.0f - t);
+                swell.lineTo (x, base - h * (0.2f + 0.7f * amount) * std::pow (t, 3.0f));
+            }
+            swell.lineTo (start, base); swell.closeSubPath();
+            juce::ColourGradient grad (c.withAlpha (0.05f), start - span * 1.6f, 0, c.withAlpha (0.7f), start, 0, false);
+            g.setGradientFill (grad); g.fillPath (swell);
+        }
+        phrase (p1a, p1b); phrase (p2a, p2b);
+        drawLabel (g, utf8 ("La reverb crece al revés y desemboca en la frase"), top, col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
+        drawLabel (g, utf8 ("Añade 1 s de latencia (FL la compensa): úsalo al mezclar, no al grabar"), bottom,
+                   on ? accent : col::textDim, 11.0f, juce::Justification::centredLeft);
+    }
+    else
+    {
+        const int type = paramI (ParamID::throwType);
+        const float amount = param (ParamID::throwAmount);
+        phrase (area.getX() + w * 0.05f, p1b);
+        // final de frase marcado
+        g.setColour (c);
+        g.drawVerticalLine ((int) p1b, area.getY() + 4, base);
+        drawLabel (g, "fin de frase", { p1b - 40, area.getY(), 80, 14 }, c, 10.5f);
+        if (type == 1 || type == 2)
+        {
+            juce::Path cloud;
+            cloud.startNewSubPath (p1b + 10, base);
+            for (int i = 0; i <= 60; ++i)
+            {
+                const float t = (float) i / 60.0f;
+                cloud.lineTo (p1b + 10 + (area.getRight() - p1b - 10) * t, base - h * (0.25f + 0.6f * amount) * std::exp (-3.0f * t) * std::min (1.0f, t * 12.0f));
+            }
+            cloud.lineTo (area.getRight(), base); cloud.closeSubPath();
+            g.setColour (c.withAlpha (0.35f)); g.fillPath (cloud);
+        }
+        if (type == 0 || type == 2)
+        {
+            float a = 0.85f;
+            for (int k = 0; k < 6; ++k)
+            {
+                const float x = p1b + (area.getRight() - p1b) * (0.12f + 0.15f * (float) k);
+                const float hh = h * (0.2f + 0.6f * amount) * a;
+                g.setColour (c);
+                g.fillRoundedRectangle (x - 4, base - hh, 8, hh, 3.0f);
+                a *= 0.7f;
+            }
+        }
+        // indicador en directo
+        const bool phraseNow = proc.phraseActive.load();
+        auto led = juce::Rectangle<float> (area.getRight() - 150, area.getY() + 2, 150, 18);
+        g.setColour (phraseNow ? col::flavor : col::track);
+        g.fillEllipse (led.getX(), led.getY() + 4, 10, 10);
+        drawLabel (g, phraseNow ? utf8 ("Frase sonando") : utf8 ("Esperando frase"), led.withTrimmedLeft (16), col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
+        if (flash > 0.0f)
+        {
+            g.setColour (accent.withAlpha (flash));
+            g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), 10.0f, 3.0f);
+            drawLabel (g, "THROW", { area.getRight() - 90, area.getY() + 24, 90, 20 }, accent.withAlpha (flash), 15.0f);
+        }
+        drawLabel (g, utf8 ("Al acabar cada frase, la última palabra se va al eco o a la reverb"), top, col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
+        drawLabel (g, utf8 ("Usa el tiempo y las repeticiones del DELAY de SPACE"), bottom, col::textDim, 11.0f, juce::Justification::centredLeft);
+    }
 }
 
 void TubeCurve::paint (juce::Graphics& g)
