@@ -55,6 +55,7 @@ inline std::vector<Preset> factoryPresets()
     { Params p = lead;   // Coros: anchos, suaves, detrás
         p.hpf = 4; p.eq = EQ { 0, 0, 0, -2.0f, -1.0f, 0, 0, 1.0f, 3.0f, 6.0f };
         p.comp = 0.45f; p.parallel = 0.0f; p.deess = 0.45f; p.width = 0.8f;
+        p.dblOn = true; p.dblFormant = -2.0f; p.dblDetune = 12.0f; p.dblMix = 0.45f; p.dblDelayMs = 20.0f;
         p.revType = 2; p.revSend = 0.42f; p.revSize = 0.6f; p.revTone = 0.4f; p.revDuck = 0.2f;
         p.dlyDiv = 4; p.dlySend = 0.3f; p.dlyPing = true;
         p.outputDb = -4.0f;
@@ -72,6 +73,13 @@ inline std::vector<Preset> factoryPresets()
         p.revLowCut = 350.0f; p.revHighCut = 7000.0f; p.revDuck = 0.85f; p.duckRelease = 600.0f;
         p.dlyOn = true; p.dlyDiv = 1; p.dlySend = 0.3f; p.dlyFb = 0.15f; p.dlyTone = 0.4f; p.dlyDuck = 0.6f; p.dlyPing = true; p.dlyToRev = 0.45f;
         list.push_back ({ "ROA Atmospheric", p }); }
+
+    { Params p = lead;   // Timbaland: coros gordos con formantes graves y una octava abajo por debajo
+        p.dblOn = true; p.dblOctave = 1; p.dblFormant = 3.0f; p.dblDetune = 10.0f; p.dblMix = 0.4f; p.dblDelayMs = 8.0f;
+        p.dblLowCut = 90.0f; p.dblHighCut = 6000.0f;
+        p.iron = 0.4f; p.tube = 0.3f; p.parallel = 0.4f; p.width = 0.3f;
+        p.revType = 1; p.revSend = 0.25f; p.dlyDiv = 1; p.dlySend = 0.25f;
+        list.push_back ({ "Timbaland Thick", p }); }
 
     { Params p;          // Teléfono / radio
         p.hpf = 5; p.comp = 0.5f; p.compMode = 1; p.ratio = 4.0f; p.attackMs = 3.0f; p.releaseMs = 80.0f;

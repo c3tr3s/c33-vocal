@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "dsp/Presets.h"
+#include "dsp/Macros.h"
 #include <atomic>
 
 // Copia del audio para los visuales (escribe el hilo de audio, lee la interfaz)
@@ -42,6 +43,12 @@ namespace ParamID
     // FLAVOR
     inline constexpr auto flavorMode = "flavorMode", flavorDrive = "flavorDrive", flavorMix = "flavorMix",
                           width = "width", mono = "mono";
+    // DOBLADOR de formantes
+    inline constexpr auto dblOn = "dblOn", dblFormant = "dblFormant", dblDetune = "dblDetune", dblOctave = "dblOctave",
+                          dblLowCut = "dblLowCut", dblHighCut = "dblHighCut", dblMix = "dblMix", dblDelay = "dblDelay";
+    // MACROS (0.5 = preset tal cual)
+    inline constexpr auto mClean = "mClean", mWarmth = "mWarmth", mPunch = "mPunch", mFormant = "mFormant",
+                          mSpace = "mSpace", mDucking = "mDucking";
     // FX Studio (render de pre-reverb)
     inline constexpr auto stSpace = "stSpace", stRise = "stRise", stTone = "stTone", stLowCut = "stLowCut", stHighCut = "stHighCut", stCut = "stCut";
     // SPACE
@@ -93,7 +100,7 @@ public:
     AudioTap tapPre, tapPostL, tapPostR;
     std::atomic<double> currentBpm { 120.0 };
     std::atomic<float> meterGate { 1.0f }, meterParallel { 0.0f }, meterDuck { 0.0f }, meterOpto { 0.0f },
-                       meterLeveler { 0.0f }, meterRoom { 0.0f }, meterHarsh { 0.0f };
+                       meterLeveler { 0.0f }, meterRoom { 0.0f }, meterHarsh { 0.0f }, meterDoubler { 0.0f };
 
     // FX Studio: captura de la voz sincronizada con la reproducción de FL
     enum CaptureState { capIdle = 0, capArmed = 1, capRecording = 2, capDone = 3 };
@@ -104,8 +111,20 @@ public:
     void stopCapture()  { const int s = captureState.load(); if (s == capRecording) captureState = capDone; else if (s == capArmed) captureState = capIdle; }
 
     // Escucha previa del render (la interfaz escribe el buffer solo con la escucha parada)
+    // Protocolo: la interfaz llama a beginPreviewWrite() (espera a que el audio suelte el buffer),
+    // escribe previewL/R y llama a endPreviewWrite (len) para empezar a sonar. stopPreview() para.
     std::vector<float> previewL, previewR;
     std::atomic<int> previewLength { 0 }, previewPos { -1 };
+    std::atomic<bool> previewWriting { false }, previewInUse { false };
+    bool beginPreviewWrite()
+    {
+        previewWriting = true;
+        for (int k = 0; k < 200 && previewInUse.load(); ++k) juce::Thread::sleep (1);
+        previewPos = -1;
+        return ! previewInUse.load();
+    }
+    void endPreviewWrite (int len) { previewLength = len; previewPos = 0; previewWriting = false; }
+    void stopPreview() { previewWriting = true; for (int k = 0; k < 200 && previewInUse.load(); ++k) juce::Thread::sleep (1); previewPos = -1; previewWriting = false; }
     std::atomic<float> meterIn { 0.0f }, meterOut { 0.0f }, meterComp { 0.0f }, meterDeess { 0.0f },
                        meterLim { 0.0f }, meterAuto { 0.0f };
 

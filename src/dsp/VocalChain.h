@@ -1,6 +1,6 @@
 // C33 Vocal — la cadena completa
 // Entrada → Preamp (Tube) → Corte de graves → Puerta → EQ de color (10 bandas + Iron)
-// → Compresor (+ paralelo) → De-esser → Tape → Color FX → Ancho estéreo → Auto nivel
+// → Compresor (+ paralelo) → De-esser → Tape → Color FX → Ancho estéreo → Doblador de formantes → Auto nivel
 // → envíos de Reverb y Delay (duck tipo sidechain, delay → reverb) → Mono → Limitador → Salida
 #pragma once
 #include "Basics.h"
@@ -9,6 +9,7 @@
 #include "Mapping.h"
 #include "Color.h"
 #include "Clean.h"
+#include "Formant.h"
 
 namespace c33
 {
@@ -47,7 +48,7 @@ struct Params
 struct Meters
 {
     float inPeak = 0.0f, outPeak = 0.0f, compGr = 0.0f, deessGr = 0.0f, limGr = 0.0f, gateOpen = 1.0f, autoGainDb = 0.0f;
-    float parallelGr = 0.0f, duckDb = 0.0f, optoGr = 0.0f, levelerDb = 0.0f, roomGr = 0.0f, harshGr = 0.0f;
+    float parallelGr = 0.0f, duckDb = 0.0f, optoGr = 0.0f, levelerDb = 0.0f, roomGr = 0.0f, harshGr = 0.0f, doublerPeak = 0.0f;
 };
 
 class VocalChain
@@ -57,6 +58,9 @@ public:
     {
         sr = sampleRate;
         (void) maxBlock;
+        dbl.prepare (sr, kChunk);
+        dblDryL.prepare (dbl.getLatencySamples() + 8); dblDryR.prepare (dbl.getLatencySamples() + 8);
+        for (auto* v : { &sInL, &sInR, &sMono, &sWL, &sWR }) v->assign ((size_t) kChunk, 0.0f);
         comp.prepare (sr); parComp.prepare (sr); deesser.prepare (sr); gate.prepare (sr); limiter.prepare (sr);
         colorEq.prepare (sr); optoComp.prepare (sr); leveler.prepare (sr);
         roomBand.prepare (sr, 250.0, 1.0, -3.0f); harshBand.prepare (sr, 3300.0, 1.4, -10.0f); voiceBoost.prepare (sr);
@@ -74,6 +78,7 @@ public:
         for (auto* b : { &hpf1, &hpf2, &tapeLP, &phHP1, &phHP2, &phLP1, &phLP2 }) b->reset();
         comp.reset(); parComp.reset(); deesser.reset(); gate.reset(); limiter.reset();
         colorEq.reset(); optoComp.reset(); leveler.reset(); roomBand.reset(); harshBand.reset(); voiceBoost.reset();
+        dbl.reset(); dblDryL.reset(); dblDryR.reset(); dblMixRamp = {};
         reverb.reset(); delay.reset(); doubler.reset();
         tubeSat.reset(); tapeSat.reset(); flavSat.reset();
         for (auto* s : { &sTube, &sTape, &sPar })
@@ -82,18 +87,38 @@ public:
         agIn = agOut = 0.0f; agGain = 1.0f; agTarget = 1.0f;
     }
 
-    int getLatencySamples() const { return limiter.getLatency(); }
-    int getMaxLatencySamples() const { return limiter.getLatency(); }
+    int getLatencySamples() const { return limiter.getLatency() + (dblActive ? dbl.getLatencySamples() : 0); }
+    int getMaxLatencySamples() const { return limiter.getLatency() + dbl.getLatencySamples(); }
     const Meters& getMeters() const { return meters; }
 
     void process (float* L, float* R, int n, const Params& p, double bpm)
     {
         if (n <= 0) return;
+        inPk = 0.0f; outPk = 0.0f; gateMin = 1.0f; dblPk = 0.0f;
+        for (int start = 0; start < n; start += kChunk)
+            processChunk (L + start, R + start, std::min (kChunk, n - start), p, bpm);
+
+        meters.inPeak = inPk; meters.outPeak = outPk;
+        meters.doublerPeak = dblPk;
+        meters.compGr = (p.dynOn && compOn) ? comp.grDb : 0.0f;
+        meters.deessGr = p.dynOn ? deesser.grDb : 0.0f;
+        meters.limGr = p.limOn ? limiter.grDb : 0.0f;
+        meters.gateOpen = (p.dynOn && p.gateOn) ? gateMin : 1.0f;
+        meters.autoGainDb = gainToDb (agGain);
+        meters.parallelGr = (p.dynOn && parAmt > 0.001f) ? parComp.grDb : 0.0f;
+        meters.duckDb = 24.0f * revDuckV * duckNow;
+        meters.optoGr = (p.dynOn && optoOn) ? optoComp.grDb : 0.0f;
+        meters.levelerDb = (p.preOn && p.leveler > 0.001f) ? leveler.getGainDb() : 0.0f;
+        meters.roomGr = (p.preOn && p.room > 0.001f) ? roomBand.getReductionDb() : 0.0f;
+        meters.harshGr = (p.preOn && p.harsh > 0.001f) ? harshBand.getReductionDb() : 0.0f;
+    }
+
+private:
+    void processChunk (float* L, float* R, int n, const Params& p, double bpm)
+    {
         updateBlock (p, n, bpm);
 
-        float inPk = 0.0f, outPk = 0.0f, gateMin = 1.0f;
-
-
+        // ---- Pasada 1: de la entrada al ancho estéreo (muestra a muestra) ----
         for (int i = 0; i < n; ++i)
         {
             float l = L[i], r = R[i];
@@ -213,6 +238,41 @@ public:
                 const float side = 0.6f * widthV * (vL - vR);
                 l += side; r -= side;
             }
+            L[i] = l; R[i] = r;
+            sInL[(size_t) i] = inL; sInR[(size_t) i] = inR;
+        }
+
+        // ---- Doblador de formantes (por bloques): la voz seca se retrasa lo mismo que los dobles ----
+        dblActive = p.dblOn;
+        dblMixRamp.setTarget (p.dblOn ? clamp01 (p.dblMix) : 0.0f, n);
+        if (p.dblOn)
+        {
+            DoublerSettings ds;
+            ds.formantSemitones = std::clamp (p.dblFormant, -12.0f, 12.0f);
+            ds.detuneCents = std::clamp (p.dblDetune, 0.0f, 25.0f);
+            ds.octave = std::clamp (p.dblOctave, 0, 2);
+            ds.lowCutHz = std::clamp (p.dblLowCut, 40.0f, 1500.0f);
+            ds.highCutHz = std::clamp (p.dblHighCut, 1500.0f, 20000.0f);
+            ds.delayMs = std::clamp (p.dblDelayMs, 0.0f, 40.0f);
+            for (int i = 0; i < n; ++i) sMono[(size_t) i] = 0.5f * (L[i] + R[i]);
+            dbl.process (sMono.data(), sWL.data(), sWR.data(), n, ds);
+            const int D = dbl.getLatencySamples();
+            for (int i = 0; i < n; ++i)
+            {
+                dblDryL.push (L[i]); dblDryR.push (R[i]);
+                const float m = dblMixRamp.next();
+                const float wl = m * sWL[(size_t) i], wr = m * sWR[(size_t) i];
+                dblPk = std::max (dblPk, std::max (std::fabs (wl), std::fabs (wr)));
+                L[i] = dblDryL.readInt (D + 1) + wl;
+                R[i] = dblDryR.readInt (D + 1) + wr;
+            }
+        }
+
+        // ---- Pasada 2: auto nivel, envíos, salida ----
+        for (int i = 0; i < n; ++i)
+        {
+            float l = L[i], r = R[i];
+            const float inL = sInL[(size_t) i], inR = sInR[(size_t) i];
 
             // Auto nivel: compensa lo que la cadena sube o baja respecto a la entrada
             {
@@ -263,21 +323,8 @@ public:
             outPk = std::max (outPk, std::max (std::fabs (l), std::fabs (r)));
         }
 
-        meters.inPeak = inPk; meters.outPeak = outPk;
-        meters.compGr = (p.dynOn && compOn) ? comp.grDb : 0.0f;
-        meters.deessGr = p.dynOn ? deesser.grDb : 0.0f;
-        meters.limGr = p.limOn ? limiter.grDb : 0.0f;
-        meters.gateOpen = (p.dynOn && p.gateOn) ? gateMin : 1.0f;
-        meters.autoGainDb = gainToDb (agGain);
-        meters.parallelGr = (p.dynOn && parAmt > 0.001f) ? parComp.grDb : 0.0f;
-        meters.duckDb = 24.0f * revDuckV * duckNow;
-        meters.optoGr = (p.dynOn && optoOn) ? optoComp.grDb : 0.0f;
-        meters.levelerDb = (p.preOn && p.leveler > 0.001f) ? leveler.getGainDb() : 0.0f;
-        meters.roomGr = (p.preOn && p.room > 0.001f) ? roomBand.getReductionDb() : 0.0f;
-        meters.harshGr = (p.preOn && p.harsh > 0.001f) ? harshBand.getReductionDb() : 0.0f;
     }
 
-private:
     void updateBlock (const Params& p, int n, double bpm)
     {
         inGain.setTarget (dbToGain (std::clamp (p.inputDb, -24.0f, 24.0f)), n);
@@ -371,6 +418,11 @@ private:
     double sr = 48000.0;
     Biquad hpf1, hpf2, tapeLP, phHP1, phHP2, phLP1, phLP2;
     Compressor comp, parComp; DeEsser deesser; Gate gate; Limiter limiter;
+    static constexpr int kChunk = 512;
+    BackingDoubler dbl; DelayLine dblDryL, dblDryR; GainRamp dblMixRamp;
+    std::vector<float> sInL, sInR, sMono, sWL, sWR;
+    bool dblActive = false;
+    float inPk = 0.0f, outPk = 0.0f, gateMin = 1.0f, dblPk = 0.0f;
     ColorEq colorEq; Compressor optoComp; AutoLeveler leveler; DynamicBand roomBand, harshBand; VoiceGatedBoost voiceBoost;
     bool optoOn = false;
     Reverb reverb; TempoDelay delay; Doubler doubler;

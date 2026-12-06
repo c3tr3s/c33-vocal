@@ -14,7 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Pruebas del DSP
-        run: g++ -std=c++17 -O2 -o test_chain tests/test_chain.cpp && ./test_chain
+        run: |
+          git clone -q https://github.com/Signalsmith-Audio/signalsmith-stretch.git deps/stretch && git -C deps/stretch checkout -q 88061fd4eda56a2353c5d65c74aa3f4ccf76f9da
+          git clone -q --depth 1 --branch 0.6.6 https://github.com/Signalsmith-Audio/linear.git deps/linear
+          INC="-Ideps/stretch/include -Ideps/linear/include"
+          g++ -std=c++17 -O2 $INC -o test_chain tests/test_chain.cpp && ./test_chain
+          g++ -std=c++17 -O2 $INC -o test_formant tests/test_formant.cpp && ./test_formant
+          g++ -std=c++17 -O2 $INC -o test_macros tests/test_macros.cpp && ./test_macros
 
   windows:
     needs: test-dsp

@@ -99,6 +99,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout C33VocalProcessor::createLay
     l.add (std::make_unique<APF> (v (flavorMix), "Mezcla", NormalisableRange<float> (0.0f, 1.0f), d.flavorMix, pctAttr()));
     l.add (std::make_unique<APF> (v (width), "Ancho", NormalisableRange<float> (0.0f, 1.0f), d.width, pctAttr()));
     l.add (std::make_unique<APB> (v (mono), "Mono", d.mono));
+    // DOBLADOR
+    l.add (std::make_unique<APB> (v (dblOn), "Doblador", d.dblOn));
+    l.add (std::make_unique<APF> (v (dblFormant), "Formante", NormalisableRange<float> (-12.0f, 12.0f, 0.1f), d.dblFormant,
+           juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return (x > 0.05f ? "+" : "") + juce::String (x, 1) + " st"; })));
+    l.add (std::make_unique<APF> (v (dblDetune), "Detune", NormalisableRange<float> (0.0f, 25.0f, 0.1f), d.dblDetune,
+           juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return juce::String (x, 1) + " ct"; })));
+    l.add (std::make_unique<APC> (v (dblOctave), "Octava doblador", juce::StringArray { "Igual", "-1 oct", "+1 oct" }, d.dblOctave));
+    l.add (std::make_unique<APF> (v (dblLowCut), "Doblador low cut", NormalisableRange<float> (40.0f, 1500.0f, 1.0f, 0.4f), d.dblLowCut, hzAttrSmall()));
+    l.add (std::make_unique<APF> (v (dblHighCut), "Doblador high cut", NormalisableRange<float> (1500.0f, 20000.0f, 10.0f, 0.4f), d.dblHighCut, hzAttr()));
+    l.add (std::make_unique<APF> (v (dblMix), "Doblador mezcla", NormalisableRange<float> (0.0f, 1.0f), d.dblMix, pctAttr()));
+    l.add (std::make_unique<APF> (v (dblDelay), "Doblador retardo", NormalisableRange<float> (0.0f, 40.0f, 0.1f), d.dblDelayMs,
+           juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return juce::String (x, 1) + " ms"; })));
+    // MACROS
+    for (auto [id, name] : { std::pair<const char*, const char*> { mClean, "Macro Clean" }, { mWarmth, "Macro Warmth" }, { mPunch, "Macro Punch" },
+                             { mFormant, "Macro Formant" }, { mSpace, "Macro Space" }, { mDucking, "Macro Ducking" } })
+        l.add (std::make_unique<APF> (v (id), name, NormalisableRange<float> (0.0f, 1.0f), 0.5f,
+               juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int) { return juce::String (juce::roundToInt (x * 100.0f)); })));
     // FX STUDIO
     l.add (std::make_unique<APC> (v (stSpace), "Studio espacio", juce::StringArray { "Plate", "Hall", "Espacial" }, 2));
     l.add (std::make_unique<APF> (v (stRise), "Studio subida", NormalisableRange<float> (0.3f, 4.0f, 0.05f), 1.5f,
@@ -183,6 +200,8 @@ c33::Params C33VocalProcessor::readParams() const
     p.hpf = getI (apvts, hpf); p.iron = getF (apvts, iron);
     for (int b = 0; b < 10; ++b) p.eq[(size_t) b] = getF (apvts, eq[b]);
     p.ratio = getF (apvts, ratio); p.attackMs = getF (apvts, attack); p.releaseMs = getF (apvts, release); p.parallel = getF (apvts, parallel);
+    p.dblOn = getB (apvts, dblOn); p.dblFormant = getF (apvts, dblFormant); p.dblDetune = getF (apvts, dblDetune); p.dblOctave = getI (apvts, dblOctave);
+    p.dblLowCut = getF (apvts, dblLowCut); p.dblHighCut = getF (apvts, dblHighCut); p.dblMix = getF (apvts, dblMix); p.dblDelayMs = getF (apvts, dblDelay);
     p.revLowCut = getF (apvts, revLowCut); p.revHighCut = getF (apvts, revHighCut); p.duckRelease = getF (apvts, duckRelease); p.dlyToRev = getF (apvts, dlyToRev);
     p.comp = getF (apvts, comp); p.compMode = getI (apvts, compMode); p.deess = getF (apvts, deess); p.deessFreq = getF (apvts, deessFreq);
     p.tape = getF (apvts, tape); p.gateOn = getB (apvts, gateOn); p.gateThrDb = getF (apvts, gateThr);
@@ -193,7 +212,10 @@ c33::Params C33VocalProcessor::readParams() const
     p.dlyOn = getB (apvts, dlyOn); p.dlyDiv = getI (apvts, dlyDiv); p.dlySend = getF (apvts, dlySend); p.dlyFb = getF (apvts, dlyFb);
     p.dlyTone = getF (apvts, dlyTone); p.dlyDuck = getF (apvts, dlyDuck); p.dlyPing = getB (apvts, dlyPing);
     p.limOn = getB (apvts, limOn); p.ceilingDb = getF (apvts, ceiling); p.outputDb = getF (apvts, output); p.autoGain = getB (apvts, autoGain);
-    return p;
+    c33::Macros m;
+    m.clean = getF (apvts, mClean); m.warmth = getF (apvts, mWarmth); m.punch = getF (apvts, mPunch);
+    m.formant = getF (apvts, mFormant); m.space = getF (apvts, mSpace); m.ducking = getF (apvts, mDucking);
+    return c33::applyMacros (p, m);
 }
 
 void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -287,16 +309,23 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         tapPostR.push (R, len);
     }
 
-    // Escucha previa del render del FX Studio
+    // Escucha previa del render del FX Studio (la interfaz nunca escribe mientras previewInUse)
+    if (! previewWriting.load())
     {
-        int pos = previewPos.load();
-        const int len = previewLength.load();
-        if (pos >= 0)
+        previewInUse = true;
+        if (! previewWriting.load())
         {
-            auto* L = buffer.getWritePointer (0); auto* R = buffer.getWritePointer (1);
-            for (int i = 0; i < n && pos < len; ++i, ++pos) { L[i] += previewL[(size_t) pos]; R[i] += previewR[(size_t) pos]; }
-            previewPos = pos >= len ? -1 : pos;
+            int pos = previewPos.load();
+            const int len = std::min (previewLength.load(), (int) previewL.size());
+            if (pos >= 0)
+            {
+                auto* L = buffer.getWritePointer (0); auto* R = buffer.getWritePointer (1);
+                for (int i = 0; i < n && pos < len; ++i, ++pos) { L[i] += previewL[(size_t) pos]; R[i] += previewR[(size_t) pos]; }
+                int expected = previewPos.load();
+                if (expected >= 0) previewPos.compare_exchange_strong (expected, pos >= len ? -1 : pos);
+            }
         }
+        previewInUse = false;
     }
 
     // si la latencia cambia, se avisa a FL (en el hilo de mensajes)
@@ -318,6 +347,7 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     meterGate.store (m.gateOpen);
     meterParallel.store (m.parallelGr);
     meterDuck.store (m.duckDb);
+    peakHold (meterDoubler, m.doublerPeak);
     meterOpto.store (m.optoGr); meterLeveler.store (m.levelerDb); meterRoom.store (m.roomGr); meterHarsh.store (m.harshGr);
 }
 
@@ -337,6 +367,9 @@ void C33VocalProcessor::applyPreset (const c33::Params& p)
     set (hpf, (float) p.hpf); set (iron, p.iron);
     for (int b = 0; b < 10; ++b) set (eq[b], p.eq[(size_t) b]);
     set (ratio, p.ratio); set (attack, p.attackMs); set (release, p.releaseMs); set (parallel, p.parallel);
+    set (dblOn, p.dblOn ? 1.0f : 0.0f); set (dblFormant, p.dblFormant); set (dblDetune, p.dblDetune); set (dblOctave, (float) p.dblOctave);
+    set (dblLowCut, p.dblLowCut); set (dblHighCut, p.dblHighCut); set (dblMix, p.dblMix); set (dblDelay, p.dblDelayMs);
+    for (auto* id : { mClean, mWarmth, mPunch, mFormant, mSpace, mDucking }) set (id, 0.5f);
     set (revLowCut, p.revLowCut); set (revHighCut, p.revHighCut); set (duckRelease, p.duckRelease); set (dlyToRev, p.dlyToRev);
     set (comp, p.comp); set (compMode, (float) p.compMode); set (deess, p.deess); set (deessFreq, p.deessFreq);
     set (tape, p.tape); set (gateOn, p.gateOn ? 1.0f : 0.0f); set (gateThr, p.gateThrDb);

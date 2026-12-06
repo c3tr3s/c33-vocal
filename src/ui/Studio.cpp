@@ -48,11 +48,10 @@ StudioPanel::StudioPanel (C33VocalProcessor& p) : proc (p)
     listenButton.setTooltip (utf8 ("Escucha la pre-reverb entrando en tu frase (con FL parado)."));
     folderButton.setTooltip (utf8 ("Abre la carpeta donde se guardan los WAV exportados."));
     captureButton.onClick = [this] { proc.armCapture(); repaint(); };
-    stopButton.onClick = [this] { proc.stopCapture(); proc.previewPos = -1; };
+    stopButton.onClick = [this] { proc.stopCapture(); proc.stopPreview(); };
     listenButton.onClick = [this]
     {
-        if (clip.empty()) return;
-        proc.previewPos = -1;
+        if (clip.empty() || ! proc.beginPreviewWrite()) return;
         // render + la voz original desde la entrada, para oír cómo desemboca
         const size_t n = std::min (proc.previewL.size(), clip.L.size() + (size_t) (selB - selA) + (size_t) sr);
         std::fill (proc.previewL.begin(), proc.previewL.begin() + (long) n, 0.0f);
@@ -61,8 +60,7 @@ StudioPanel::StudioPanel (C33VocalProcessor& p) : proc (p)
         const long long voiceAt = selA - clip.startOffset;       // posición de la frase dentro del clip
         for (long long k = 0; selA + k < (long long) cap.size() && voiceAt + k < (long long) n; ++k)
             if (voiceAt + k >= 0) { proc.previewL[(size_t) (voiceAt + k)] += cap[(size_t) (selA + k)]; proc.previewR[(size_t) (voiceAt + k)] += cap[(size_t) (selA + k)]; }
-        proc.previewLength = (int) n;
-        proc.previewPos = 0;
+        proc.endPreviewWrite ((int) n);
     };
     folderButton.onClick = [] { rendersFolder().revealToUser(); };
     for (auto* b : { &captureButton, &stopButton, &listenButton, &folderButton }) addAndMakeVisible (*b);

@@ -344,6 +344,25 @@ int main()
         CHECK (rmsDb (L2, (size_t) sr, boom.size()) < rmsDb (boom, (size_t) sr, boom.size()) - 2.0, "no baja la zona de sala");
     }
 
+
+    // 16. Doblador de formantes dentro de la cadena: latencia y alineación
+    std::printf ("[16] Doblador en la cadena\n");
+    {
+        Params p; p.hpf = 0; p.limOn = false; p.autoGain = false; p.dblOn = true; p.dblMix = 0.0f;
+        VocalChain ch; ch.prepare (sr, 512);
+        std::vector<float> L (sr, 0.0f), R; L[1000] = 0.5f; R = L;
+        run (ch, p, L, R, 120, 512);
+        size_t idx = 0; for (size_t i = 0; i < L.size(); ++i) if (std::fabs (L[i]) > std::fabs (L[idx])) idx = i;
+        std::printf ("  latencia declarada %d, medida %zu\n", ch.getLatencySamples(), idx - 1000);
+        CHECK ((int) (idx - 1000) == ch.getLatencySamples(), "latencia del doblador mal declarada");
+        auto v = makeVoice (sr, 6.0);
+        Params q = presets[0].p; q.dblOn = true; q.dblMix = 0.5f; q.dblFormant = -4.0f; q.dblOctave = 1;
+        VocalChain c2; c2.prepare (sr, 512); std::vector<float> A = v.sig, B = v.sig; run (c2, q, A, B, 120, 333, true);
+        bool fin = true; for (size_t i = 0; i < A.size(); ++i) fin &= std::isfinite (A[i]) && std::isfinite (B[i]);
+        std::printf ("  pico con doblador (octava abajo, formante -4): %.2f dBFS, nivel doblador %.2f\n", gainToDb (std::max (peakOf (A), peakOf (B))), c2.getMeters().doublerPeak);
+        CHECK (fin && peakOf (A) <= dbToGain (-1.0f) + 1e-4f, "doblador inestable o pasa del techo");
+    }
+
     std::printf (failures == 0 ? "\nTODO OK\n" : "\n%d FALLOS\n", failures);
     return failures == 0 ? 0 : 1;
 }

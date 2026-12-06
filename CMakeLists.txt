@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(C33_VOCAL VERSION 0.5.0)
+project(C33_VOCAL VERSION 0.6.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,29 @@ else()
         GIT_TAG 9.0.6
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(JUCE)
+endif()
+
+# Signalsmith Stretch (MIT) + signalsmith-linear (MIT) para el doblador de formantes (solo cabeceras)
+if(DEFINED STRETCH_DIR AND DEFINED LINEAR_DIR)
+    set(C33_STRETCH_INCLUDES "${STRETCH_DIR}/include" "${LINEAR_DIR}/include")
+else()
+    include(FetchContent)
+    FetchContent_Declare(signalsmith_stretch
+        GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+        GIT_TAG 88061fd4eda56a2353c5d65c74aa3f4ccf76f9da)
+    FetchContent_Declare(signalsmith_linear
+        GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+        GIT_TAG 0.6.6
+        GIT_SHALLOW TRUE)
+    FetchContent_GetProperties(signalsmith_stretch)
+    if(NOT signalsmith_stretch_POPULATED)
+        FetchContent_Populate(signalsmith_stretch)
+    endif()
+    FetchContent_GetProperties(signalsmith_linear)
+    if(NOT signalsmith_linear_POPULATED)
+        FetchContent_Populate(signalsmith_linear)
+    endif()
+    set(C33_STRETCH_INCLUDES "${signalsmith_stretch_SOURCE_DIR}/include" "${signalsmith_linear_SOURCE_DIR}/include")
 endif()
 
 juce_add_plugin(C33Vocal
@@ -37,11 +60,12 @@ set(C33_SOURCES
     src/ui/Components.cpp
     src/ui/Visuals.cpp
     src/ui/Studio.cpp
-    src/PresetManager.cpp)
+    src/PresetManager.cpp
+    src/ui/PresetBar.cpp)
 
 target_sources(C33Vocal PRIVATE ${C33_SOURCES})
 
-target_include_directories(C33Vocal PRIVATE src)
+target_include_directories(C33Vocal PRIVATE src ${C33_STRETCH_INCLUDES})
 
 target_compile_definitions(C33Vocal PUBLIC
     JUCE_WEB_BROWSER=0
@@ -69,7 +93,7 @@ option(C33_BUILD_HOST_TEST "Compilar la prueba de host" OFF)
 if(C33_BUILD_HOST_TEST)
     juce_add_console_app(c33_host_test)
     target_sources(c33_host_test PRIVATE tests/host_test.cpp ${C33_SOURCES})
-    target_include_directories(c33_host_test PRIVATE src)
+    target_include_directories(c33_host_test PRIVATE src ${C33_STRETCH_INCLUDES})
     target_compile_definitions(c33_host_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(c33_host_test PRIVATE juce::juce_audio_processors juce::juce_gui_basics
                           juce::juce_recommended_config_flags)
