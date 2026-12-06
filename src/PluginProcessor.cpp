@@ -41,9 +41,7 @@ namespace
             .withStringFromValueFunction ([] (float v, int) { return juce::String (v / 1000.0f, 1) + " kHz"; });
     }
 
-    float getF (const juce::AudioProcessorValueTreeState& s, const char* id) { return s.getRawParameterValue (id)->load(); }
-    int   getI (const juce::AudioProcessorValueTreeState& s, const char* id) { return juce::roundToInt (getF (s, id)); }
-    bool  getB (const juce::AudioProcessorValueTreeState& s, const char* id) { return getF (s, id) > 0.5f; }
+
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout C33VocalProcessor::createLayout()
@@ -160,6 +158,9 @@ C33VocalProcessor::C33VocalProcessor()
       presets (c33::factoryPresets())
 {
     bypassParam = dynamic_cast<juce::AudioParameterBool*> (apvts.getParameter (ParamID::bypass));
+    fillingParamCache = true;
+    (void) readParams();          // registra en la caché cada ParamID que usa el audio (hilo de mensajes)
+    fillingParamCache = false;
 }
 
 bool C33VocalProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -179,7 +180,7 @@ void C33VocalProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     }
     reportedLatency = chain.getLatencySamples();
     setLatencySamples (reportedLatency);
-    for (auto& d : dryDelay) d.prepare (chain.getMaxLatencySamples() + 8);
+    for (auto& d : dryDelay) d.prepare (chain.getMaxLatencySamples() + kMaxChunk + 8);
     dryL.assign ((size_t) kMaxChunk, 0.0f);
     captureState = capIdle; captureLength = 0; previewPos = -1; previewLength = 0;
     captureBuffer.assign ((size_t) (sampleRate * 60.0), 0.0f);
@@ -189,32 +190,42 @@ void C33VocalProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     wetRamp = {};
 }
 
+float C33VocalProcessor::pf (const char* id) const
+{
+    // Búsqueda por la dirección del literal de ParamID: sin crear strings en el hilo de audio
+    auto it = paramPtrs.find (id);
+    if (it != paramPtrs.end()) return it->second->load();
+    auto* v = apvts.getRawParameterValue (id);
+    if (v != nullptr && fillingParamCache) paramPtrs[id] = v;
+    return v != nullptr ? v->load() : 0.0f;
+}
+
 c33::Params C33VocalProcessor::readParams() const
 {
     using namespace ParamID;
     c33::Params p;
-    p.preOn = getB (apvts, preOn); p.eqOn = getB (apvts, eqOn); p.dynOn = getB (apvts, dynOn);
-    p.inputDb = getF (apvts, input); p.tube = getF (apvts, tube);
-    p.leveler = getF (apvts, leveler); p.room = getF (apvts, room); p.harsh = getF (apvts, harsh);
-    p.dynPres = getF (apvts, dynPres); p.dynAir = getF (apvts, dynAir); p.opto = getF (apvts, opto);
-    p.hpf = getI (apvts, hpf); p.iron = getF (apvts, iron);
-    for (int b = 0; b < 10; ++b) p.eq[(size_t) b] = getF (apvts, eq[b]);
-    p.ratio = getF (apvts, ratio); p.attackMs = getF (apvts, attack); p.releaseMs = getF (apvts, release); p.parallel = getF (apvts, parallel);
-    p.dblOn = getB (apvts, dblOn); p.dblFormant = getF (apvts, dblFormant); p.dblDetune = getF (apvts, dblDetune); p.dblOctave = getI (apvts, dblOctave);
-    p.dblLowCut = getF (apvts, dblLowCut); p.dblHighCut = getF (apvts, dblHighCut); p.dblMix = getF (apvts, dblMix); p.dblDelayMs = getF (apvts, dblDelay);
-    p.revLowCut = getF (apvts, revLowCut); p.revHighCut = getF (apvts, revHighCut); p.duckRelease = getF (apvts, duckRelease); p.dlyToRev = getF (apvts, dlyToRev);
-    p.comp = getF (apvts, comp); p.compMode = getI (apvts, compMode); p.deess = getF (apvts, deess); p.deessFreq = getF (apvts, deessFreq);
-    p.tape = getF (apvts, tape); p.gateOn = getB (apvts, gateOn); p.gateThrDb = getF (apvts, gateThr);
-    p.flavorMode = getI (apvts, flavorMode); p.flavorDrive = getF (apvts, flavorDrive); p.flavorMix = getF (apvts, flavorMix);
-    p.width = getF (apvts, width); p.mono = getB (apvts, mono);
-    p.revOn = getB (apvts, revOn); p.revType = getI (apvts, revType); p.revSend = getF (apvts, revSend); p.revSize = getF (apvts, revSize);
-    p.revTone = getF (apvts, revTone); p.revDuck = getF (apvts, revDuck);
-    p.dlyOn = getB (apvts, dlyOn); p.dlyDiv = getI (apvts, dlyDiv); p.dlySend = getF (apvts, dlySend); p.dlyFb = getF (apvts, dlyFb);
-    p.dlyTone = getF (apvts, dlyTone); p.dlyDuck = getF (apvts, dlyDuck); p.dlyPing = getB (apvts, dlyPing);
-    p.limOn = getB (apvts, limOn); p.ceilingDb = getF (apvts, ceiling); p.outputDb = getF (apvts, output); p.autoGain = getB (apvts, autoGain);
+    p.preOn = pb (preOn); p.eqOn = pb (eqOn); p.dynOn = pb (dynOn);
+    p.inputDb = pf (input); p.tube = pf (tube);
+    p.leveler = pf (leveler); p.room = pf (room); p.harsh = pf (harsh);
+    p.dynPres = pf (dynPres); p.dynAir = pf (dynAir); p.opto = pf (opto);
+    p.hpf = pi (hpf); p.iron = pf (iron);
+    for (int b = 0; b < 10; ++b) p.eq[(size_t) b] = pf (eq[b]);
+    p.ratio = pf (ratio); p.attackMs = pf (attack); p.releaseMs = pf (release); p.parallel = pf (parallel);
+    p.dblOn = pb (dblOn); p.dblFormant = pf (dblFormant); p.dblDetune = pf (dblDetune); p.dblOctave = pi (dblOctave);
+    p.dblLowCut = pf (dblLowCut); p.dblHighCut = pf (dblHighCut); p.dblMix = pf (dblMix); p.dblDelayMs = pf (dblDelay);
+    p.revLowCut = pf (revLowCut); p.revHighCut = pf (revHighCut); p.duckRelease = pf (duckRelease); p.dlyToRev = pf (dlyToRev);
+    p.comp = pf (comp); p.compMode = pi (compMode); p.deess = pf (deess); p.deessFreq = pf (deessFreq);
+    p.tape = pf (tape); p.gateOn = pb (gateOn); p.gateThrDb = pf (gateThr);
+    p.flavorMode = pi (flavorMode); p.flavorDrive = pf (flavorDrive); p.flavorMix = pf (flavorMix);
+    p.width = pf (width); p.mono = pb (mono);
+    p.revOn = pb (revOn); p.revType = pi (revType); p.revSend = pf (revSend); p.revSize = pf (revSize);
+    p.revTone = pf (revTone); p.revDuck = pf (revDuck);
+    p.dlyOn = pb (dlyOn); p.dlyDiv = pi (dlyDiv); p.dlySend = pf (dlySend); p.dlyFb = pf (dlyFb);
+    p.dlyTone = pf (dlyTone); p.dlyDuck = pf (dlyDuck); p.dlyPing = pb (dlyPing);
+    p.limOn = pb (limOn); p.ceilingDb = pf (ceiling); p.outputDb = pf (output); p.autoGain = pb (autoGain);
     c33::Macros m;
-    m.clean = getF (apvts, mClean); m.warmth = getF (apvts, mWarmth); m.punch = getF (apvts, mPunch);
-    m.formant = getF (apvts, mFormant); m.space = getF (apvts, mSpace); m.ducking = getF (apvts, mDucking);
+    m.clean = pf (mClean); m.warmth = pf (mWarmth); m.punch = pf (mPunch);
+    m.formant = pf (mFormant); m.space = pf (mSpace); m.ducking = pf (mDucking);
     return c33::applyMacros (p, m);
 }
 
@@ -275,7 +286,6 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     const auto params = readParams();
     const bool bypassed = bypassParam != nullptr && bypassParam->get();
-    const int lat = chain.getLatencySamples();
 
     // Procesa en trozos de como mucho kMaxChunk muestras (sin reservar memoria en el hilo de audio)
     for (int start = 0; start < n; start += kMaxChunk)
@@ -288,15 +298,18 @@ void C33VocalProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         for (int i = 0; i < len; ++i) dryL[(size_t) i] = 0.5f * (L[i] + R[i]);
         tapPre.push (dryL.data(), len);
 
-        // Señal seca retrasada lo mismo que la cadena (bypass sin saltos)
-        for (int i = 0; i < len; ++i)
-        {
-            dryDelay[0].push (L[i]); dryDelay[1].push (R[i]);
-            dryL[(size_t) i] = dryDelay[0].readInt (lat + 1);
-            dryR[(size_t) i] = dryDelay[1].readInt (lat + 1);
-        }
+        // Señal seca para el bypass: se guarda antes de procesar
+        for (int i = 0; i < len; ++i) { dryDelay[0].push (L[i]); dryDelay[1].push (R[i]); }
 
         chain.process (L, R, len, params, bpm);
+
+        // ...y se lee con la latencia que la cadena tiene DESPUÉS de procesar (cambia al encender el doblador)
+        const int lat = chain.getLatencySamples();
+        for (int i = 0; i < len; ++i)
+        {
+            dryL[(size_t) i] = dryDelay[0].readInt (lat + len - i);
+            dryR[(size_t) i] = dryDelay[1].readInt (lat + len - i);
+        }
 
         wetRamp.setTarget (bypassed ? 0.0f : 1.0f, len);
         for (int i = 0; i < len; ++i)

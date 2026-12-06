@@ -4,6 +4,7 @@
 #include "dsp/Presets.h"
 #include "dsp/Macros.h"
 #include <atomic>
+#include <unordered_map>
 
 // Copia del audio para los visuales (escribe el hilo de audio, lee la interfaz)
 class AudioTap
@@ -121,7 +122,8 @@ public:
         previewWriting = true;
         for (int k = 0; k < 200 && previewInUse.load(); ++k) juce::Thread::sleep (1);
         previewPos = -1;
-        return ! previewInUse.load();
+        if (previewInUse.load()) { previewWriting = false; return false; }
+        return true;
     }
     void endPreviewWrite (int len) { previewLength = len; previewPos = 0; previewWriting = false; }
     void stopPreview() { previewWriting = true; for (int k = 0; k < 200 && previewInUse.load(); ++k) juce::Thread::sleep (1); previewPos = -1; previewWriting = false; }
@@ -137,6 +139,11 @@ private:
     std::atomic<int> pendingLatency { 0 };
     int reportedLatency = -1;
     c33::Params readParams() const;
+    float pf (const char* id) const;
+    int   pi (const char* id) const { return juce::roundToInt (pf (id)); }
+    bool  pb (const char* id) const { return pf (id) > 0.5f; }
+    mutable std::unordered_map<const void*, std::atomic<float>*> paramPtrs;
+    mutable bool fillingParamCache = false;
     void applyPreset (const c33::Params& p);
 
     std::vector<c33::Preset> presets;

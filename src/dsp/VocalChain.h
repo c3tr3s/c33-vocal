@@ -59,6 +59,7 @@ public:
         sr = sampleRate;
         (void) maxBlock;
         dbl.prepare (sr, kChunk);
+        switchFadeLen = std::max (64, (int) (0.012 * sr));
         dblDryL.prepare (dbl.getLatencySamples() + 8); dblDryR.prepare (dbl.getLatencySamples() + 8);
         for (auto* v : { &sInL, &sInR, &sMono, &sWL, &sWR }) v->assign ((size_t) kChunk, 0.0f);
         comp.prepare (sr); parComp.prepare (sr); deesser.prepare (sr); gate.prepare (sr); limiter.prepare (sr);
@@ -244,7 +245,11 @@ private:
             sInL[(size_t) i] = inL; sInR[(size_t) i] = inR;
         }
 
-        // ---- Doblador de formantes (por bloques): la voz seca se retrasa lo mismo que los dobles ----
+        // ---- Doblador de formantes (por bloques) ----
+        // La voz seca se retrasa la latencia del motor (D) para quedar alineada con los dobles;
+        // los dobles llevan además su "Retardo" (delayMs). La línea seca se alimenta siempre, y al
+        // encender/apagar se hace un fundido corto para tapar el salto de latencia.
+        if (p.dblOn != dblActive) switchFade = 0;
         dblActive = p.dblOn;
         dblMixRamp.setTarget (p.dblOn ? clamp01 (p.dblMix) : 0.0f, n);
         if (p.dblOn)
@@ -269,6 +274,16 @@ private:
                 R[i] = dblDryR.readInt (D + 1) + wr;
             }
         }
+        else
+        {
+            for (int i = 0; i < n; ++i) { dblDryL.push (L[i]); dblDryR.push (R[i]); }
+        }
+        if (switchFade < switchFadeLen)
+            for (int i = 0; i < n && switchFade < switchFadeLen; ++i, ++switchFade)
+            {
+                const float g = (float) switchFade / (float) switchFadeLen;
+                L[i] *= g; R[i] *= g;
+            }
 
         // ---- Pasada 2: auto nivel, envíos, salida ----
         for (int i = 0; i < n; ++i)
@@ -427,6 +442,7 @@ private:
     BackingDoubler dbl; DelayLine dblDryL, dblDryR; GainRamp dblMixRamp;
     std::vector<float> sInL, sInR, sMono, sWL, sWR;
     bool dblActive = false;
+    int switchFade = 1 << 30, switchFadeLen = 512;
     float inPk = 0.0f, outPk = 0.0f, gateMin = 1.0f, dblPk = 0.0f;
     ColorEq colorEq; Compressor optoComp; AutoLeveler leveler; DynamicBand roomBand, harshBand; VoiceGatedBoost voiceBoost;
     bool optoOn = false;
