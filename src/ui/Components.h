@@ -25,6 +25,9 @@ namespace col
     inline const juce::Colour space    { 0xff9b7bff };
     inline const juce::Colour flavor   { 0xff6fe08a };
     inline const juce::Colour out      { 0xffe8c25a };
+    inline const juce::Colour doubler  { 0xffe85dd0 };   // DOBLE (magenta)
+    inline const juce::Colour studio   { 0xff4fd6c8 };   // STUDIO (turquesa)
+    inline const juce::Colour warm     { 0xffffb02e };   // macro WARMTH (ámbar)
 
     // bandas del EQ
     inline const juce::Colour bandHpf  { 0xff8f8b84 };
@@ -60,11 +63,24 @@ public:
           juce::Colour accent, bool bipolar = false);
     void resized() override;
     void paint (juce::Graphics&) override;
-    void setDotColour (juce::Colour c) { dot = c; repaint(); }
     juce::Slider slider;
 private:
     juce::String name;
-    juce::Colour dot { juce::Colours::transparentBlack };
+    juce::AudioProcessorValueTreeState::SliderAttachment attachment;
+};
+
+// Macro compacta: mando bipolar (50 = preset tal cual) con nombre, frase corta y valor
+class MacroKnob final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    MacroKnob (juce::AudioProcessorValueTreeState&, const juce::String& paramId, const char* name, const char* caption,
+               const char* tip, juce::Colour accent);
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    juce::Slider slider;
+private:
+    juce::String name, caption;
+    juce::Colour accent;
     juce::AudioProcessorValueTreeState::SliderAttachment attachment;
 };
 
@@ -111,8 +127,6 @@ private:
     std::unique_ptr<juce::ParameterAttachment> attachment;
 };
 
-// Etiqueta de sección dentro de un panel
-void drawSectionTitle (juce::Graphics&, juce::Rectangle<int> area, const juce::String& title, juce::Colour accent);
 // Semilla de la vida (logo C33)
 void drawSeedOfLife (juce::Graphics&, juce::Point<float> c, float r, juce::Colour, float thickness);
 }

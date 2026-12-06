@@ -23,16 +23,6 @@ void drawSeedOfLife (juce::Graphics& g, juce::Point<float> c, float r, juce::Col
     g.drawEllipse (c.x - 2 * r, c.y - 2 * r, 4 * r, 4 * r, thickness);
 }
 
-void drawSectionTitle (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& title, juce::Colour accent)
-{
-    g.setColour (accent);
-    g.fillRoundedRectangle (area.removeFromLeft (4).withSizeKeepingCentre (4, 14).toFloat(), 2.0f);
-    area.removeFromLeft (8);
-    g.setColour (col::text);
-    g.setFont (font (13.0f, true));
-    g.drawText (title, area, juce::Justification::centredLeft);
-}
-
 //==============================================================================
 LookAndFeel::LookAndFeel()
 {
@@ -87,6 +77,11 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
 
     const float angle = start + pos * (end - start);
     const float from = bipolar ? (start + end) * 0.5f : start;
+    if (bipolar)   // marca del centro (cero / 50)
+    {
+        g.setColour (col::textDim.brighter (0.4f));
+        g.drawLine ({ c.getPointOnCircumference (arcR - lineW * 0.9f, from), c.getPointOnCircumference (arcR + lineW * 0.9f, from) }, 1.6f);
+    }
     if (std::fabs (angle - from) > 0.001f)
     {
         juce::Path v;
@@ -197,13 +192,7 @@ void Knob::paint (juce::Graphics& g)
     auto top = getLocalBounds().removeFromTop (18);
     g.setFont (font (13.0f, true));
     const int tw = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), name);
-    int x = (getWidth() - tw) / 2;
-    if (! dot.isTransparent())
-    {
-        x += 6;
-        g.setColour (dot);
-        g.fillEllipse ((float) x - 12.0f, (float) top.getCentreY() - 4.0f, 8.0f, 8.0f);
-    }
+    const int x = (getWidth() - tw) / 2;
     g.setColour (col::textDim.brighter (0.3f));
     g.drawText (name, x, top.getY(), tw + 4, top.getHeight(), juce::Justification::centredLeft);
 }
@@ -237,6 +226,52 @@ void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int 
     g.setColour (accent);
     g.drawRoundedRectangle (thumb, 4.0f, 1.4f);
     g.fillRect (thumb.withSizeKeepingCentre (16.0f, 2.0f));
+}
+
+//==============================================================================
+MacroKnob::MacroKnob (juce::AudioProcessorValueTreeState& s, const juce::String& paramId, const char* n, const char* c,
+                      const char* tip, juce::Colour a)
+    : slider (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox),
+      name (utf8 (n)), caption (utf8 (c)), accent (a), attachment (s, paramId, slider)
+{
+    slider.getProperties().set ("accent", (juce::int64) accent.getARGB());
+    slider.getProperties().set ("bipolar", true);
+    slider.setRotaryParameters (juce::degreesToRadians (225.0f), juce::degreesToRadians (495.0f), true);
+    slider.setMouseDragSensitivity (200);
+    slider.setDoubleClickReturnValue (true, 0.5);
+    slider.setTooltip (utf8 (tip));
+    slider.onValueChange = [this] { repaint(); };
+    addAndMakeVisible (slider);
+    setTooltip (utf8 (tip));
+}
+
+void MacroKnob::resized()
+{
+    const int side = std::min (getHeight() - 8, 66);
+    slider.setBounds (8, (getHeight() - side) / 2, side, side);
+}
+
+void MacroKnob::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (col::panel2);
+    g.fillRoundedRectangle (r, 12.0f);
+    g.setColour (accent.withAlpha (0.35f));
+    g.drawRoundedRectangle (r, 12.0f, 1.0f);
+
+    auto t = getLocalBounds().withTrimmedLeft (slider.getRight() + 6).withTrimmedRight (8).toFloat();
+    const int pct = juce::roundToInt ((float) slider.getValue() * 100.0f);
+    const int d = pct - 50;
+    g.setColour (accent);
+    g.setFont (font (14.0f, true));
+    g.drawFittedText (name, t.removeFromTop (r.getHeight() * 0.38f).withTrimmedTop (8.0f).toNearestInt(), juce::Justification::bottomLeft, 1);
+    g.setColour (d == 0 ? col::textDim : col::text);
+    g.setFont (font (19.0f, true));
+    g.drawText (d == 0 ? utf8 ("Preset") : (d > 0 ? "+" : "") + juce::String (d), t.removeFromTop (r.getHeight() * 0.30f).toNearestInt(),
+                juce::Justification::centredLeft);
+    g.setColour (col::textDim);
+    g.setFont (font (11.5f));
+    g.drawFittedText (caption, t.toNearestInt(), juce::Justification::topLeft, 1);
 }
 
 Fader::Fader (juce::AudioProcessorValueTreeState& s, const juce::String& paramId, const juce::String& l, const char* tip, juce::Colour accent)
@@ -335,3 +370,4 @@ void Segmented::paint (juce::Graphics& g)
     }
 }
 }
+

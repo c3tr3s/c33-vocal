@@ -16,6 +16,12 @@ int main (int argc, char** argv)
     proc->prepareToPlay (48000.0, 512);
     std::printf ("latencia: %d, presets: %d\n", proc->getLatencySamples(), proc->getNumPrograms());
 
+    auto presetByName = [&] (const juce::String& name)
+    {
+        for (int i = 0; i < proc->getNumPrograms(); ++i)
+            if (proc->getProgramName (i) == name) return i;
+        return -1;
+    };
     juce::AudioBuffer<float> buf (2, 4096);
     juce::MidiBuffer midi;
     for (int prog = 0; prog < proc->getNumPrograms(); ++prog)
@@ -35,13 +41,15 @@ int main (int argc, char** argv)
     }
 
     // Guardar y recuperar estado
-    proc->setCurrentProgram (5);
+    const int idxSound = presetByName ("C33 Sound"), idxTimba = presetByName ("Timbaland Thick"), idxOther = presetByName ("Limpio");
+    if (idxSound < 0 || idxTimba < 0 || idxOther < 0) { ++failures; std::printf ("  FALLO: faltan presets por nombre\n"); return 1; }
+    proc->setCurrentProgram (idxSound);
     juce::MemoryBlock state; proc->getStateInformation (state);
-    proc->setCurrentProgram (8);
+    proc->setCurrentProgram (idxOther);
     proc->setStateInformation (state.getData(), (int) state.getSize());
     const float comp = p->apvts.getRawParameterValue ("comp")->load();
     std::printf ("estado recuperado: preset %d, comp %.2f\n", proc->getCurrentProgram(), comp);
-    if (proc->getCurrentProgram() != 5 || std::fabs (comp - 0.45f) > 0.01f) { ++failures; std::printf ("  FALLO en el estado\n"); }
+    if (proc->getCurrentProgram() != idxSound || std::fabs (comp - 0.45f) > 0.01f) { ++failures; std::printf ("  FALLO en el estado\n"); }
 
     // Bypass: salida = entrada retrasada
     if (auto* bp = proc->getBypassParameter()) bp->setValueNotifyingHost (1.0f);
@@ -55,9 +63,11 @@ int main (int argc, char** argv)
     // Interfaz: una captura por módulo, con voz sintética sonando
     {
         if (auto* bp = proc->getBypassParameter()) bp->setValueNotifyingHost (0.0f);
-        proc->setCurrentProgram (0);
+        proc->setCurrentProgram (idxSound);
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorAndMakeActive());
         auto* editor = dynamic_cast<C33VocalEditor*> (ed.get());
+        if (editor == nullptr) { ++failures; std::printf ("  FALLO: no se creó el editor\n"); return 1; }
+        ed->setSize (1120, 800);   // tamaño base, independiente del último tamaño guardado
         juce::File dir (argc > 1 ? argv[1] : ".");
         std::mt19937 rng (3); std::normal_distribution<float> nd (0.0f, 1.0f);
         c33::Biquad f1, f2, f3, sh;
@@ -82,10 +92,21 @@ int main (int argc, char** argv)
             }
             proc->processBlock (buf, midi);
         };
-        const char* names[] = { "preamp", "eq", "dyn", "flavor", "space", "fx", "salida" };
-        for (int m = 0; m < 7; ++m)
+        const char* names[] = { "clean", "eq", "dyn", "flavor", "doble", "space", "studio", "salida" };
+        static_assert (sizeof (names) / sizeof (names[0]) == (size_t) c33ui::kNumModules, "un nombre de captura por módulo");
+        auto savePng = [&] (const juce::String& name, float scale)
         {
-            if (m == 5)
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
+            auto out = dir.getChildFile (name + ".png");
+            out.deleteFile();
+            juce::FileOutputStream fos (out);
+            juce::PNGImageFormat png; png.writeImageToStream (img, fos);
+        };
+        auto settle = [&] (int frames) { for (int k = 0; k < frames; ++k) { feed (1600); juce::MessageManager::getInstance()->runDispatchLoopUntil (34); } };
+        for (int m = 0; m < c33ui::kNumModules; ++m)
+        {
+            const auto id = c33ui::moduleAt (m);
+            if (id == c33ui::ModuleId::Studio)
             {
                 // simula una captura: 1 compás de silencio y una frase
                 buf.setSize (2, 48000 * 4);
@@ -95,14 +116,20 @@ int main (int argc, char** argv)
                 p->captureHasPpq = true; p->captureStartPpq = 64.0; p->captureBpm = 120.0; p->captureBeatsPerBar = 4;
                 p->captureLength = (int) total; p->captureState = C33VocalProcessor::capDone;
             }
-            editor->showModule (m);
-            for (int k = 0; k < 90; ++k) { feed (1600); juce::MessageManager::getInstance()->runDispatchLoopUntil (34); }
-            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-            auto out = dir.getChildFile (juce::String ("ui_") + names[m] + ".png");
-            out.deleteFile();
-            juce::FileOutputStream fos (out);
-            juce::PNGImageFormat png; png.writeImageToStream (img, fos);
+            proc->setCurrentProgram (id == c33ui::ModuleId::Doble ? idxTimba : idxSound);   // el doblador se ve encendido
+            editor->showModule (id);
+            settle (90);
+            savePng (juce::String ("ui_") + names[m], 1.0f);
         }
+        // ventana completa al 0.8x (comprueba el escalado)
+        editor->showModule (c33ui::ModuleId::Doble);
+        for (auto [id, v] : { std::pair<const char*, float> { "mFormant", 0.85f }, { "mClean", 0.2f }, { "mDucking", 0.7f } })   // macros movidas
+            if (auto* prm = p->apvts.getParameter (id)) prm->setValueNotifyingHost (v);
+        ed->setSize (896, 640);
+        settle (20);
+        savePng ("ui_full_scaled", 1.0f);
+        ed->setSize (1120, 800);
+        c33ui::ScaledContent::saveScale (1.0f);
         std::printf ("capturas de la interfaz en %s\n", dir.getFullPathName().toRawUTF8());
     }
     std::printf (failures == 0 ? "HOST OK\n" : "%d FALLOS\n", failures);

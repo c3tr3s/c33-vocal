@@ -46,13 +46,14 @@ void ModuleView::paint (juce::Graphics& g)
     g.setColour (accent);
     g.fillPath (stripe);
 
-    auto head = getLocalBounds().removeFromTop (60).reduced (22, 10);
+    auto head = getLocalBounds().removeFromTop (62).reduced (22, 8);
     g.setColour (accent);
     g.setFont (font (22.0f, true));
-    g.drawText (title, head.removeFromLeft (170), juce::Justification::centredLeft);
+    g.drawFittedText (title, head.removeFromLeft (150), juce::Justification::centredLeft, 1, 0.8f);
+    if (power != nullptr) head.removeFromRight (150 + 22);     // nunca pisa el interruptor
     g.setColour (col::textDim.brighter (0.25f));
     g.setFont (font (13.5f));
-    g.drawText (description, head.withTrimmedRight (170), juce::Justification::centredLeft);
+    g.drawFittedText (description, head.withTrimmedLeft (10), juce::Justification::centredLeft, 2, 0.9f);
 
     g.setFont (font (12.0f, true));
     for (auto& c : captions)
@@ -262,11 +263,43 @@ private:
     SaturationCurve* sat; Segmented* mode; Knob* drive; Knob* mix; StereoField* field; Knob* width; Toggle* mono;
 };
 
+class DobleView final : public ModuleView
+{
+public:
+    explicit DobleView (C33VocalProcessor& p)
+        : ModuleView (p, "DOBLADOR", "Dos voces de apoyo a los lados con otros formantes y detune: coros gordos tipo Timbaland.", col::doubler)
+    {
+        visual = add<DoublerVisual> (proc);
+        on = add<Toggle> (proc.apvts, P::dblOn, "Doblador", "Enciende el doblador: añade dos voces de apoyo (izquierda y derecha) detrás de la tuya. Mete 46 ms de latencia que FL compensa.", col::doubler);
+        oct = add<Segmented> (proc.apvts, P::dblOctave, "Tono de los dobles. Igual: el mismo que tu voz. -1 oct: una octava más grave. +1 oct: una octava más aguda.", col::doubler);
+        formant = add<Knob> (proc.apvts, P::dblFormant, "Formante", "Tamaño de la garganta sin cambiar la nota. Negativo = voz más grande y grave (tipo Timbaland). Positivo = más fina. Doble clic: 0.", col::doubler, true);
+        detune = add<Knob> (proc.apvts, P::dblDetune, "Detune", "Separación de afinación entre las dos voces: una sube y la otra baja esta cantidad (en centésimas de semitono). Más = coro más ancho.", col::doubler);
+        mix = add<Knob> (proc.apvts, P::dblMix, "Mezcla", "Volumen de las dos voces dobladas respecto a tu voz.", col::doubler);
+        delay = add<Knob> (proc.apvts, P::dblDelay, "Retardo", "Cuánto después de tu voz entran los dobles (0-40 ms). Poco: pegados a ti. Mucho: coro más suelto.", col::doubler);
+        low = add<Knob> (proc.apvts, P::dblLowCut, "Low cut", "Quita graves solo de los dobles para que no embarren tu voz principal.", col::doubler);
+        high = add<Knob> (proc.apvts, P::dblHighCut, "High cut", "Quita agudos solo de los dobles: coros más oscuros y más atrás.", col::doubler);
+    }
+private:
+    void layout (juce::Rectangle<int> b) override
+    {
+        auto controls = b.removeFromBottom (kKnobH);
+        b.removeFromBottom (8);
+        auto bar = b.removeFromBottom (40);
+        auto note = b.removeFromBottom (24);
+        b.removeFromBottom (6);
+        visual->setBounds (b);
+        caption (note, "Añade 46 ms de latencia mientras está encendido (FL la compensa). Para grabar, apágalo.");
+        row (bar, { { on, 160 }, { oct, 300 } }, 24);
+        row (controls, { { formant, kKnobW }, { detune, kKnobW }, { mix, kKnobW }, { delay, kKnobW }, { low, kKnobW }, { high, kKnobW } }, 28);
+    }
+    DoublerVisual* visual; Toggle* on; Segmented* oct; Knob* formant; Knob* detune; Knob* mix; Knob* delay; Knob* low; Knob* high;
+};
+
 class FxView final : public ModuleView
 {
 public:
     explicit FxView (C33VocalProcessor& p)
-        : ModuleView (p, "FX STUDIO", "Pre-reverb a medida: captura una frase, moldéala y arrástrala a la playlist como audio.", juce::Colour (0xff4fd6c8))
+        : ModuleView (p, "FX STUDIO", "Pre-reverb a medida: captura una frase, moldéala y arrástrala a la playlist como audio.", col::studio)
     {
         studio = add<StudioPanel> (proc);
     }
@@ -308,14 +341,17 @@ public:
 private:
     void layout (juce::Rectangle<int> b) override
     {
-        meter->setBounds (b.removeFromTop (120));
-        b.removeFromTop (16);
-        infoArea = b.removeFromLeft (b.getWidth() / 2).withTrimmedBottom (b.getHeight() > 170 ? b.getHeight() - 170 : 0);
-        b.removeFromLeft (20);
-        auto c1 = b.removeFromLeft (b.getWidth() / 2), c2 = b;
-        autoGain->setBounds (c1.removeFromTop (40).withSizeKeepingCentre (150, 32));
+        meter->setBounds (b.removeFromTop (180));
+        b.removeFromTop (20);
+        // bloque inferior centrado en la altura que queda
+        auto lower = b.withSizeKeepingCentre (b.getWidth(), std::min (b.getHeight(), 210));
+        infoArea = lower.removeFromLeft (lower.getWidth() / 2);
+        infoArea = infoArea.withSizeKeepingCentre (infoArea.getWidth(), 160);
+        lower.removeFromLeft (20);
+        auto c1 = lower.removeFromLeft (lower.getWidth() / 2), c2 = lower;
+        autoGain->setBounds (c1.removeFromTop (44).withSizeKeepingCentre (150, 32));
         output->setBounds (c1.removeFromTop (kKnobH + 10).withSizeKeepingCentre (kKnobW + 20, kKnobH));
-        lim->setBounds (c2.removeFromTop (40).withSizeKeepingCentre (150, 32));
+        lim->setBounds (c2.removeFromTop (44).withSizeKeepingCentre (150, 32));
         ceiling->setBounds (c2.removeFromTop (kKnobH + 10).withSizeKeepingCentre (kKnobW + 20, kKnobH));
     }
     BigMeter* meter; Toggle* autoGain; Knob* output; Toggle* lim; Knob* ceiling;
@@ -323,54 +359,94 @@ private:
 }
 
 //==============================================================================
+namespace
+{
+    struct ModuleStyle { const char* name; juce::Colour colour; };
+    ModuleStyle styleOf (ModuleId m)
+    {
+        switch (m)
+        {
+            case ModuleId::Clean:  return { "CLEAN",  col::pre };
+            case ModuleId::Eq:     return { "EQ",     col::eq };
+            case ModuleId::Dyn:    return { "DYN",    col::dyn };
+            case ModuleId::Flavor: return { "FLAVOR", col::flavor };
+            case ModuleId::Doble:  return { "DOBLE",  col::doubler };
+            case ModuleId::Space:  return { "SPACE",  col::space };
+            case ModuleId::Studio: return { "STUDIO", col::studio };
+            case ModuleId::Salida: return { "SALIDA", col::out };
+            default: break;
+        }
+        return { "", col::gold };
+    }
+    constexpr float kChainGap = 18.0f;
+}
+
 juce::Rectangle<float> ChainStrip::blockRect (int i) const
 {
-    const float gap = 26.0f;
-    const float w = ((float) getWidth() - gap * 6.0f) / 7.0f;
-    return { (float) i * (w + gap), 0.0f, w, (float) getHeight() };
+    const float w = ((float) getWidth() - kChainGap * (float) (kNumModules - 1)) / (float) kNumModules;
+    return { (float) i * (w + kChainGap), 0.0f, w, (float) getHeight() };
 }
 
 juce::Rectangle<float> ChainStrip::powerRect (int i) const
 {
     const auto b = blockRect (i);
-    return { b.getRight() - 30.0f, b.getY() + 10.0f, 20.0f, 20.0f };
+    return { b.getRight() - 28.0f, b.getY() + 9.0f, 18.0f, 18.0f };
 }
 
 void ChainStrip::refresh()
 {
     auto& s = proc.apvts;
     auto f = [&] (const char* id) { return s.getRawParameterValue (id)->load(); };
-    const juce::StringArray hpfNames { "sin corte", "HPF 60", "HPF 80", "HPF 100", "HPF 120", "HPF 150" };
-    const juce::StringArray revNames { "Room", "Plate", "Hall", "Espacial" }, divNames { "1/4", "1/8", "1/8.", "1/16", "1/4.", "1/2" };
-    const juce::StringArray flavNames { "Off", utf8 ("Saturación"), utf8 ("Teléfono") };
+    auto choices = [&] (const char* id) -> juce::StringArray
+    {
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id))) return c->choices;
+        return {};
+    };
+    auto choice = [&] (const char* id) { const auto n = choices (id); return n[juce::jlimit (0, std::max (0, n.size() - 1), juce::roundToInt (f (id)))]; };
+    auto setBlock = [&] (ModuleId m, const juce::String& info, bool on)
+    {
+        const auto st = styleOf (m);
+        blocks[(size_t) toIndex (m)] = { st.name, st.colour, info, on };
+    };
 
     const float inDb = juce::Decibels::gainToDecibels (proc.meterIn.load(), -60.0f);
-    blocks[0] = { "CLEAN", col::pre, inDb > -59.0f ? "Pico " + juce::String (juce::roundToInt (inDb)) + " dB" : utf8 ("Esperando voz"), f (P::preOn) > 0.5f };
+    setBlock (ModuleId::Clean, inDb > -59.0f ? "Pico " + juce::String (juce::roundToInt (inDb)) + " dB" : utf8 ("Esperando voz"), f (P::preOn) > 0.5f);
+
     int bandsOn = 0; for (int b = 0; b < 10; ++b) bandsOn += std::fabs (f (P::eq[b])) > 0.05f;
-    blocks[1] = { "EQ COLOR", col::eq, juce::String (bandsOn) + " bandas", f (P::eqOn) > 0.5f };
-    blocks[2] = { "DYN", col::dyn, "Comp -" + juce::String (proc.meterComp.load(), 1) + " dB", f (P::dynOn) > 0.5f };
+    setBlock (ModuleId::Eq, juce::String (bandsOn) + " bandas", f (P::eqOn) > 0.5f);
+
+    setBlock (ModuleId::Dyn, "Comp -" + juce::String (proc.meterComp.load(), 1) + " dB", f (P::dynOn) > 0.5f);
+
     const int fm = juce::roundToInt (f (P::flavorMode));
-    blocks[3] = { "FLAVOR", col::flavor, flavNames[fm] + " · " + juce::String (juce::roundToInt (f (P::width) * 100)) + "%", fm > 0 || f (P::width) > 0.01f };
+    setBlock (ModuleId::Flavor, choice (P::flavorMode) + " · " + juce::String (juce::roundToInt (f (P::width) * 100)) + "%", fm > 0 || f (P::width) > 0.01f);
+
+    const float fo = f (P::dblFormant);
+    juce::String fs = juce::String (fo, 1);
+    if (fs.endsWith (".0")) fs = fs.dropLastCharacters (2);
+    if (fo > 0.05f) fs = "+" + fs;
+    setBlock (ModuleId::Doble, "Formante " + fs + " · " + juce::String (juce::roundToInt (f (P::dblMix) * 100)) + "%", f (P::dblOn) > 0.5f);
+
     const bool rev = f (P::revOn) > 0.5f, dly = f (P::dlyOn) > 0.5f;
-    juce::String sp = (rev ? revNames[juce::roundToInt (f (P::revType))] : juce::String()) + (rev && dly ? " + " : "")
-                      + (dly ? divNames[juce::roundToInt (f (P::dlyDiv))] : juce::String());
-    blocks[4] = { "SPACE", col::space, sp.isEmpty() ? juce::String ("Seca") : sp, rev || dly };
+    const juce::String sp = (rev ? choice (P::revType) : juce::String()) + (rev && dly ? " + " : "") + (dly ? choice (P::dlyDiv) : juce::String());
+    setBlock (ModuleId::Space, sp.isEmpty() ? juce::String ("Seca") : sp, rev || dly);
+
     const int cs = proc.captureState.load();
     const juce::String capInfo = cs == C33VocalProcessor::capArmed ? utf8 ("Preparado")
                                : cs == C33VocalProcessor::capRecording ? utf8 ("● Capturando")
                                : cs == C33VocalProcessor::capDone ? utf8 ("Captura lista") : utf8 ("Pre-reverb");
-    blocks[5] = { "FX STUDIO", juce::Colour (0xff4fd6c8), capInfo, cs != C33VocalProcessor::capIdle };
-    blocks[6] = { "SALIDA", col::out, "Lim -" + juce::String (proc.meterLim.load(), 1) + " dB", f (P::limOn) > 0.5f };
+    setBlock (ModuleId::Studio, capInfo, cs != C33VocalProcessor::capIdle);
+
+    setBlock (ModuleId::Salida, "Lim -" + juce::String (proc.meterLim.load(), 1) + " dB", f (P::limOn) > 0.5f);
     repaint();
 }
 
 void ChainStrip::paint (juce::Graphics& g)
 {
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < kNumModules; ++i)
     {
         const auto& b = blocks[(size_t) i];
         const auto r = blockRect (i);
-        const bool sel = i == selected, hot = i == hover;
+        const bool sel = i == toIndex (selected), hot = i == hover;
 
         g.setColour (sel ? b.colour.withAlpha (0.22f) : (hot ? col::panel2.brighter (0.05f) : col::panel));
         g.fillRoundedRectangle (r, 12.0f);
@@ -379,15 +455,17 @@ void ChainStrip::paint (juce::Graphics& g)
 
         // barra de color a la izquierda
         g.setColour (b.on ? b.colour : b.colour.withAlpha (0.25f));
-        g.fillRoundedRectangle (r.getX() + 10.0f, r.getY() + 14.0f, 4.0f, r.getHeight() - 28.0f, 2.0f);
+        g.fillRoundedRectangle (r.getX() + 9.0f, r.getY() + 14.0f, 4.0f, r.getHeight() - 28.0f, 2.0f);
 
-        auto text = r.withTrimmedLeft (24.0f).withTrimmedRight (34.0f);
+        const float tx = r.getX() + 21.0f;
+        const auto nameR = juce::Rectangle<float> (tx, r.getY() + 8.0f, r.getRight() - 34.0f - tx, 22.0f);
+        const auto infoR = juce::Rectangle<float> (tx, r.getY() + 34.0f, r.getRight() - 8.0f - tx, 28.0f);
         g.setColour (b.on ? col::text : col::textDim);
         g.setFont (font (15.0f, true));
-        g.drawText (b.name, text.removeFromTop (r.getHeight() * 0.55f).withTrimmedTop (8.0f), juce::Justification::bottomLeft);
+        g.drawFittedText (b.name, nameR.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         g.setColour (b.on ? b.colour.brighter (0.2f) : col::textDim);
         g.setFont (font (11.5f, true));
-        g.drawText (b.info, text.withTrimmedTop (4.0f), juce::Justification::topLeft);
+        g.drawFittedText (b.info, infoR.toNearestInt(), juce::Justification::topLeft, 2, 0.75f);
 
         // botón de encendido
         const auto pr = powerRect (i);
@@ -395,44 +473,45 @@ void ChainStrip::paint (juce::Graphics& g)
         g.fillEllipse (pr);
         g.setColour (b.on ? col::bg : col::textDim);
         juce::Path pw;
-        pw.addCentredArc (pr.getCentreX(), pr.getCentreY(), 5.0f, 5.0f, 0.0f, 0.7f, juce::MathConstants<float>::twoPi - 0.7f, true);
-        g.strokePath (pw, juce::PathStrokeType (1.6f));
-        g.drawLine (pr.getCentreX(), pr.getCentreY() - 7.0f, pr.getCentreX(), pr.getCentreY() - 1.0f, 1.6f);
+        pw.addCentredArc (pr.getCentreX(), pr.getCentreY(), 4.6f, 4.6f, 0.0f, 0.7f, juce::MathConstants<float>::twoPi - 0.7f, true);
+        g.strokePath (pw, juce::PathStrokeType (1.5f));
+        g.drawLine (pr.getCentreX(), pr.getCentreY() - 6.5f, pr.getCentreX(), pr.getCentreY() - 1.0f, 1.5f);
 
         // flecha al siguiente módulo
-        if (i < 6)
+        if (i < kNumModules - 1)
         {
-            const float ax = r.getRight() + 6.0f, ay = r.getCentreY();
+            const float ax = r.getRight() + 3.0f, ay = r.getCentreY();
             juce::Path arrow;
-            arrow.startNewSubPath (ax, ay); arrow.lineTo (ax + 12.0f, ay);
+            arrow.startNewSubPath (ax, ay); arrow.lineTo (ax + 9.0f, ay);
             g.setColour (col::textDim.withAlpha (0.6f));
             g.strokePath (arrow, juce::PathStrokeType (1.5f));
-            juce::Path head; head.addTriangle (ax + 14.0f, ay, ax + 8.0f, ay - 4.0f, ax + 8.0f, ay + 4.0f);
+            juce::Path head; head.addTriangle (ax + 12.0f, ay, ax + 7.0f, ay - 3.5f, ax + 7.0f, ay + 3.5f);
             g.fillPath (head);
         }
     }
 }
 
-void ChainStrip::togglePower (int i)
+void ChainStrip::togglePower (ModuleId m)
 {
     auto& s = proc.apvts;
     auto setB = [&] (const char* id, bool v) { if (auto* p = s.getParameter (id)) p->setValueNotifyingHost (v ? 1.0f : 0.0f); };
     auto getB = [&] (const char* id) { return s.getRawParameterValue (id)->load() > 0.5f; };
-    switch (i)
+    switch (m)
     {
-        case 0: setB (P::preOn, ! getB (P::preOn)); break;
-        case 1: setB (P::eqOn, ! getB (P::eqOn)); break;
-        case 2: setB (P::dynOn, ! getB (P::dynOn)); break;
-        case 3:
+        case ModuleId::Clean:  setB (P::preOn, ! getB (P::preOn)); break;
+        case ModuleId::Eq:     setB (P::eqOn, ! getB (P::eqOn)); break;
+        case ModuleId::Dyn:    setB (P::dynOn, ! getB (P::dynOn)); break;
+        case ModuleId::Flavor:
         {
-            auto* m = s.getParameter (P::flavorMode);
+            auto* mp = s.getParameter (P::flavorMode);
             const bool on = s.getRawParameterValue (P::flavorMode)->load() > 0.5f;
-            m->setValueNotifyingHost (m->convertTo0to1 (on ? 0.0f : 1.0f));
+            mp->setValueNotifyingHost (mp->convertTo0to1 (on ? 0.0f : 1.0f));
             break;
         }
-        case 4: { const bool any = getB (P::revOn) || getB (P::dlyOn); setB (P::revOn, ! any); setB (P::dlyOn, ! any); break; }
-        case 5: if (onSelect) onSelect (5); return;
-        case 6: setB (P::limOn, ! getB (P::limOn)); break;
+        case ModuleId::Doble:  setB (P::dblOn, ! getB (P::dblOn)); break;
+        case ModuleId::Space:  { const bool any = getB (P::revOn) || getB (P::dlyOn); setB (P::revOn, ! any); setB (P::dlyOn, ! any); break; }
+        case ModuleId::Studio: if (onSelect) onSelect (m); return;   // la captura se maneja dentro de su vista
+        case ModuleId::Salida: setB (P::limOn, ! getB (P::limOn)); break;
         default: break;
     }
     refresh();
@@ -440,110 +519,107 @@ void ChainStrip::togglePower (int i)
 
 void ChainStrip::mouseDown (const juce::MouseEvent& e)
 {
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < kNumModules; ++i)
     {
-        if (powerRect (i).expanded (4.0f).contains (e.position)) { togglePower (i); return; }
-        if (blockRect (i).contains (e.position)) { if (onSelect) onSelect (i); return; }
+        if (powerRect (i).expanded (4.0f).contains (e.position)) { togglePower (moduleAt (i)); return; }
+        if (blockRect (i).contains (e.position)) { if (onSelect) onSelect (moduleAt (i)); return; }
     }
 }
 
 void ChainStrip::mouseMove (const juce::MouseEvent& e)
 {
     int h = -1;
-    for (int i = 0; i < 7; ++i) if (blockRect (i).contains (e.position)) h = i;
+    for (int i = 0; i < kNumModules; ++i) if (blockRect (i).contains (e.position)) h = i;
     if (h != hover) { hover = h; repaint(); }
     setMouseCursor (h >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
 //==============================================================================
-C33VocalEditor::C33VocalEditor (C33VocalProcessor& p)
-    : AudioProcessorEditor (&p), proc (p)
+MacroStrip::MacroStrip (C33VocalProcessor& p)
 {
-    setLookAndFeel (&lnf);
+    struct Def { const char* id; const char* name; const char* caption; const char* tip; juce::Colour colour; };
+    const Def defs[] = {
+        { P::mClean,   "CLEAN",   "limpieza", "Limpieza de la toma. 50 = el preset tal cual. A la izquierda, más crudo; a la derecha, más limpio (menos sala, aspereza y ruido). Doble clic: vuelve a 50.", col::pre },
+        { P::mWarmth,  "WARMTH",  "calidez",  "Calidez y cuerpo analógico. 50 = el preset tal cual. A la izquierda, más neutro y brillante; a la derecha, más cálido y grueso. Doble clic: vuelve a 50.", col::warm },
+        { P::mPunch,   "PUNCH",   "pegada",   "Pegada de la compresión. 50 = el preset tal cual. A la izquierda, más suave; a la derecha, más agresivo y delante (trap). Doble clic: vuelve a 50.", col::dyn },
+        { P::mFormant, "FORMANT", "coros",    "Cantidad de coros dobladores. 50 = el preset tal cual. A la izquierda, menos (en 0 se apagan); a la derecha, coros más gordos tipo Timbaland. Doble clic: vuelve a 50.", col::doubler },
+        { P::mSpace,   "SPACE",   "espacio",  "Cuánta reverb y eco. 50 = el preset tal cual. A la izquierda, más seco; a la derecha, más espacio. Doble clic: vuelve a 50.", col::space },
+        { P::mDucking, "DUCKING", "se aparta", "Cuánto se apartan la reverb y el eco mientras cantas. 50 = el preset tal cual. A la izquierda, nada; a la derecha, más marcado (estilo ROA). Doble clic: vuelve a 50.", col::gold },
+    };
+    for (auto& d : defs)
+    {
+        knobs.push_back (std::make_unique<MacroKnob> (p.apvts, d.id, d.name, d.caption, d.tip, d.colour));
+        addAndMakeVisible (*knobs.back());
+    }
+}
 
-    views.push_back (std::make_unique<PreampView> (proc));
-    views.push_back (std::make_unique<EqView> (proc));
-    views.push_back (std::make_unique<DynView> (proc));
-    views.push_back (std::make_unique<FlavorView> (proc));
-    views.push_back (std::make_unique<SpaceView> (proc));
-    views.push_back (std::make_unique<FxView> (proc));
-    views.push_back (std::make_unique<OutView> (proc));
+void MacroStrip::resized()
+{
+    const int gap = 8, n = (int) knobs.size();
+    const int w = (getWidth() - gap * (n - 1)) / n;
+    for (int i = 0; i < n; ++i) knobs[(size_t) i]->setBounds (i * (w + gap), 0, w, getHeight());
+}
+
+//==============================================================================
+EditorBody::EditorBody (C33VocalProcessor& p, PresetManager& pm)
+    : proc (p), presetBar (p, pm), macros (p), chain (p)
+{
+    views[(size_t) toIndex (ModuleId::Clean)]  = std::make_unique<PreampView> (proc);
+    views[(size_t) toIndex (ModuleId::Eq)]     = std::make_unique<EqView> (proc);
+    views[(size_t) toIndex (ModuleId::Dyn)]    = std::make_unique<DynView> (proc);
+    views[(size_t) toIndex (ModuleId::Flavor)] = std::make_unique<FlavorView> (proc);
+    views[(size_t) toIndex (ModuleId::Doble)]  = std::make_unique<DobleView> (proc);
+    views[(size_t) toIndex (ModuleId::Space)]  = std::make_unique<SpaceView> (proc);
+    views[(size_t) toIndex (ModuleId::Studio)] = std::make_unique<FxView> (proc);
+    views[(size_t) toIndex (ModuleId::Salida)] = std::make_unique<OutView> (proc);
     for (auto& v : views) addChildComponent (*v);
 
-    chain.onSelect = [this] (int i) { showModule (i); };
+    chain.onSelect = [this] (ModuleId m) { showModule (m); };
     addAndMakeVisible (chain);
-
-    presetBox.setJustificationType (juce::Justification::centred);
-    presetBox.setTooltip (utf8 ("Presets de fábrica: elige uno y ajusta a tu voz."));
-    presetBox.onChange = [this]
-    {
-        const int idx = presetBox.getSelectedItemIndex();
-        if (idx >= 0 && idx != proc.getCurrentProgram()) proc.setCurrentProgram (idx);
-    };
-    prevButton.onClick = [this] { proc.setCurrentProgram ((proc.getCurrentProgram() + proc.getNumPrograms() - 1) % proc.getNumPrograms()); };
-    nextButton.onClick = [this] { proc.setCurrentProgram ((proc.getCurrentProgram() + 1) % proc.getNumPrograms()); };
-    addAndMakeVisible (presetBox);
-    addAndMakeVisible (prevButton);
-    addAndMakeVisible (nextButton);
-    refreshPresetBox();
-
-    proc.onPresetChanged = [safe = juce::Component::SafePointer<C33VocalEditor> (this)]
-    {
-        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->refreshPresetBox(); });
-    };
-
-    setSize (1120, 720);
-    showModule (1);
-    startTimerHz (30);
+    addAndMakeVisible (macros);
+    addAndMakeVisible (presetBar);
+    setSize (kBaseW, kBaseH);
+    showModule (ModuleId::Eq);
 }
 
-C33VocalEditor::~C33VocalEditor()
+void EditorBody::showModule (ModuleId m)
 {
-    proc.onPresetChanged = nullptr;
-    stopTimer();
-    setLookAndFeel (nullptr);
-}
-
-void C33VocalEditor::showModule (int index)
-{
-    current = juce::jlimit (0, (int) views.size() - 1, index);
-    for (int i = 0; i < (int) views.size(); ++i) views[(size_t) i]->setVisible (i == current);
+    current = moduleAt (juce::jlimit (0, kNumModules - 1, toIndex (m)));
+    for (int i = 0; i < kNumModules; ++i) views[(size_t) i]->setVisible (i == toIndex (current));
     chain.selected = current;
     chain.refresh();
     repaint();
 }
 
-void C33VocalEditor::refreshPresetBox()
+void EditorBody::tick()
 {
-    presetBox.clear (juce::dontSendNotification);
-    for (int i = 0; i < proc.getNumPrograms(); ++i) presetBox.addItem (proc.getProgramName (i), i + 1);
-    presetBox.setSelectedItemIndex (proc.getCurrentProgram(), juce::dontSendNotification);
+    auto& v = *views[(size_t) toIndex (current)];
+    v.updateVisuals();
+    if (current == ModuleId::Studio) v.repaint();
+    if (++tickCount % 3 == 0) chain.refresh();
 }
 
-void C33VocalEditor::timerCallback()
-{
-    views[(size_t) current]->updateVisuals();
-    if (current == 6) views[(size_t) current]->repaint();
-    static int tick = 0;
-    if (++tick % 3 == 0) chain.refresh();
-}
-
-void C33VocalEditor::paint (juce::Graphics& g)
+void EditorBody::paint (juce::Graphics& g)
 {
     g.fillAll (col::bg);
     for (int ix = 0; ix < 7; ++ix)
         drawSeedOfLife (g, { 80.0f + (float) ix * 170.0f, (float) getHeight() - 30.0f }, 50.0f, col::gold.withAlpha (0.02f), 1.0f);
 
-    drawSeedOfLife (g, { 42.0f, 36.0f }, 9.0f, col::gold, 1.2f);
+    drawSeedOfLife (g, { 42.0f, 33.0f }, 9.0f, col::gold, 1.2f);
     g.setColour (col::text);
     g.setFont (font (26.0f, true));
-    g.drawText ("C33", 78, 12, 80, 30, juce::Justification::centredLeft);
+    g.drawText ("C33", 78, 9, 70, 30, juce::Justification::centredLeft);
     g.setColour (col::gold);
     g.setFont (font (12.0f, true));
-    g.drawText ("V O C A L", 79, 40, 120, 16, juce::Justification::centredLeft);
+    g.drawText ("V O C A L", 79, 37, 100, 16, juce::Justification::centredLeft);
+#ifdef JucePlugin_VersionString
+    const juce::String version = "v" JucePlugin_VersionString;
+#else
+    const juce::String version = "dev";
+#endif
     g.setColour (col::textDim);
     g.setFont (font (11.0f));
-    g.drawText ("v0.5", 150, 20, 40, 16, juce::Justification::centredLeft);
+    g.drawText (version, 150, 16, 60, 16, juce::Justification::centredLeft);
 
     g.setColour (col::textDim);
     g.setFont (font (12.0f));
@@ -551,18 +627,50 @@ void C33VocalEditor::paint (juce::Graphics& g)
                 getLocalBounds().removeFromBottom (24), juce::Justification::centred);
 }
 
-void C33VocalEditor::resized()
+void EditorBody::resized()
 {
     auto r = getLocalBounds().reduced (16, 0);
-    auto header = r.removeFromTop (72).reduced (0, 16);
-    header.removeFromLeft (220);
-    auto presetArea = header.removeFromLeft (380);
-    prevButton.setBounds (presetArea.removeFromLeft (40));
-    nextButton.setBounds (presetArea.removeFromRight (40));
-    presetBox.setBounds (presetArea.reduced (8, 0));
+    auto header = r.removeFromTop (66);
+    header.removeFromLeft (232);
+    presetBar.setBounds (header.removeFromLeft (660).withSizeKeepingCentre (660, 36));
 
-    chain.setBounds (r.removeFromTop (78));
-    r.removeFromTop (12);
+    macros.setBounds (r.removeFromTop (88));
+    r.removeFromTop (8);
+    chain.setBounds (r.removeFromTop (70));
+    r.removeFromTop (10);
     r.removeFromBottom (26);
     for (auto& v : views) v->setBounds (r);
+}
+
+//==============================================================================
+C33VocalEditor::C33VocalEditor (C33VocalProcessor& p)
+    : AudioProcessorEditor (&p), proc (p)
+{
+    setLookAndFeel (&lnf);
+    body = std::make_unique<c33ui::EditorBody> (proc, presetManager);
+    scaled = std::make_unique<c33ui::ScaledContent> (*body, c33ui::EditorBody::kBaseW, c33ui::EditorBody::kBaseH);
+    addAndMakeVisible (*scaled);
+    c33ui::ScaledContent::setupEditor (*this, *scaled);   // tamaño, límites 0.7x-1.6x y proporción fija
+
+    proc.onPresetChanged = [safe = juce::Component::SafePointer<C33VocalEditor> (this)]
+    {
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr && safe->body != nullptr) safe->body->refreshPresets(); });
+    };
+    startTimerHz (30);
+}
+
+C33VocalEditor::~C33VocalEditor()
+{
+    proc.onPresetChanged = nullptr;
+    stopTimer();
+    scaled.reset();
+    body.reset();
+    setLookAndFeel (nullptr);
+}
+
+void C33VocalEditor::paint (juce::Graphics& g) { g.fillAll (c33ui::col::bg); }
+
+void C33VocalEditor::resized()
+{
+    if (scaled != nullptr) scaled->setBounds (getLocalBounds());
 }

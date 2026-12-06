@@ -4,12 +4,20 @@
 #include <chrono>
 #include <cstdio>
 #include <random>
-#include <xmmintrin.h>
-#include <pmmintrin.h>
+#if defined(__SSE__) || defined(_M_X64)
+ #include <xmmintrin.h>
+ #include <pmmintrin.h>
+#endif
 
 using namespace c33;
 
 static int failures = 0;
+// con ASan/UBSan el código va mucho más lento: el límite de CPU solo aplica a la compilación normal
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_UNDEFINED__)
+static constexpr double kCpuLimitSecs = 1.0e9;
+#else
+static constexpr double kCpuLimitSecs = 6.0;
+#endif
 #define CHECK(cond, ...) do { if (!(cond)) { ++failures; std::printf ("  FALLO: " __VA_ARGS__); std::printf ("\n"); } } while (0)
 
 static double rmsDb (const std::vector<float>& x, size_t a = 0, size_t b = 0)
@@ -19,6 +27,14 @@ static double rmsDb (const std::vector<float>& x, size_t a = 0, size_t b = 0)
     return 10.0 * std::log10 (s / std::max<double> (1.0, (double) (b - a)) + 1e-20);
 }
 static float peakOf (const std::vector<float>& x) { float p = 0; for (float v : x) p = std::max (p, std::fabs (v)); return p; }
+
+// Busca un preset por nombre (no por posición: la lista puede cambiar de orden)
+static const Preset& presetByName (const std::vector<Preset>& list, const std::string& name)
+{
+    for (auto& pr : list) if (pr.name == name) return pr;
+    ++failures; std::printf ("  FALLO: no existe el preset \"%s\"\n", name.c_str());
+    return list.front();
+}
 
 // Voz sintética: pulso glotal + formantes + sílabas + eses periódicas
 struct SynthVoice { std::vector<float> sig; std::vector<char> isS; };
@@ -68,10 +84,16 @@ static void run (VocalChain& ch, const Params& p, std::vector<float>& L, std::ve
 
 int main()
 {
+   #if defined(__SSE__) || defined(_M_X64)
     _MM_SET_FLUSH_ZERO_MODE (_MM_FLUSH_ZERO_ON);
     _MM_SET_DENORMALS_ZERO_MODE (_MM_DENORMALS_ZERO_ON);
+   #endif
 
     auto presets = factoryPresets();
+    const Preset& pCoros = presetByName (presets, "Coros");
+    const Preset& pAdlibs = presetByName (presets, "Adlibs");
+    const Preset& pLead = presetByName (presets, "Lead");
+    const Preset& pRoa = presetByName (presets, "ROA Atmospheric");
 
     // 1. Todos los presets, varias frecuencias y bloques
     std::printf ("[1] Presets: estabilidad, techo y nivel\n");
@@ -153,6 +175,7 @@ int main()
             // diferencia entre las frases fuertes y flojas (ventanas de 0.25 s)
             std::vector<double> w;
             for (size_t a = 0; a + 12000 < L.size(); a += 12000) { const double d = rmsDb (L, a, a + 12000); if (d > -50) w.push_back (d); }
+            if (w.size() < 2) { ++failures; std::printf ("  FALLO: pocas ventanas con señal para medir el rango\n"); return 0.0; }
             std::sort (w.begin(), w.end());
             return w[w.size() * 9 / 10] - w[w.size() / 10];
         };
@@ -163,14 +186,15 @@ int main()
 
     // 5. Reverb: cola que decae y no explota
     std::printf ("[5] Reverb\n");
-    for (int type = 0; type < 3; ++type)
+    for (int type = 0; type < 4; ++type)      // 0 Room, 1 Plate, 2 Hall, 3 Espacial (RT60 hasta 8 s)
     {
         Params p; p.hpf = 0; p.limOn = false; p.revOn = true; p.revType = type; p.revSend = 1.0f; p.revSize = 1.0f; p.revTone = 1.0f; p.revDuck = 0;
         VocalChain ch; ch.prepare (sr, 512);
-        std::vector<float> L ((size_t) (sr * 10), 0.0f), R = L; L[100] = R[100] = 0.5f;
+        const double lateA = type == 3 ? 16.0 : 8.0, lateB = type == 3 ? 20.0 : 10.0;
+        std::vector<float> L ((size_t) (sr * lateB), 0.0f), R = L; L[100] = R[100] = 0.5f;
         run (ch, p, L, R, 120, 512);
-        const double early = rmsDb (L, 0, (size_t) (sr * 0.5)), late = rmsDb (L, (size_t) (sr * 8), (size_t) (sr * 10));
-        std::printf ("  tipo %d: primeros 0.5 s %.1f dB, de 8 a 10 s %.1f dB\n", type, early, late);
+        const double early = rmsDb (L, 0, (size_t) (sr * 0.5)), late = rmsDb (L, (size_t) (sr * lateA), (size_t) (sr * lateB));
+        std::printf ("  tipo %d: primeros 0.5 s %.1f dB, de %.0f a %.0f s %.1f dB\n", type, early, lateA, lateB, late);
         CHECK (late < early - 55.0, "la reverb tipo %d no decae", type);
         CHECK (peakOf (L) < 2.0f, "la reverb tipo %d explota", type);
     }
@@ -206,16 +230,16 @@ int main()
     // 8. Mono
     std::printf ("[8] Mono\n");
     {
-        Params p = presets[4].p; p.mono = true;
+        Params p = pCoros.p; p.mono = true;
         VocalChain ch; ch.prepare (sr, 512);
         auto v = makeVoice (sr, 3.0); std::vector<float> L = v.sig, R = v.sig;
         run (ch, p, L, R, 120, 512);
         double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - R[i]));
         CHECK (d < 1e-6, "mono no es mono (%.6f)", d);
-        Params q = presets[4].p; VocalChain c2; c2.prepare (sr, 512);
+        Params q = pCoros.p; VocalChain c2; c2.prepare (sr, 512);
         std::vector<float> L2 = v.sig, R2 = v.sig; run (c2, q, L2, R2, 120, 512);
         double corrNum = 0, a = 0, b = 0; for (size_t i = 0; i < L2.size(); ++i) { corrNum += L2[i] * R2[i]; a += L2[i] * L2[i]; b += R2[i] * R2[i]; }
-        std::printf ("  correlación L/R en Coros (ancho 0.9): %.2f\n", corrNum / std::sqrt (a * b));
+        std::printf ("  correlación L/R en Coros (ancho 0.8): %.2f\n", corrNum / std::sqrt (a * b));
     }
 
     // 9. CPU
@@ -225,10 +249,10 @@ int main()
         VocalChain ch; ch.prepare (sr, 512);
         std::vector<float> L = v.sig, R = v.sig;
         const auto t0 = std::chrono::steady_clock::now();
-        run (ch, presets[3].p, L, R, 140, 512);
+        run (ch, pAdlibs.p, L, R, 140, 512);
         const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
         std::printf ("  60 s de audio en %.2f s (%.1f %% de un núcleo)\n", secs, 100.0 * secs / 60.0);
-        CHECK (secs < 6.0, "demasiada CPU");
+        CHECK (secs < kCpuLimitSecs, "demasiada CPU");
     }
 
     // 10. Silencio después de la voz: termina en silencio
@@ -237,7 +261,7 @@ int main()
         VocalChain ch; ch.prepare (sr, 512);
         auto v = makeVoice (sr, 2.0);
         std::vector<float> L ((size_t) (sr * 20), 0.0f); std::copy (v.sig.begin(), v.sig.end(), L.begin()); std::vector<float> R = L;
-        Params p = presets[0].p;
+        Params p = pLead.p;
         run (ch, p, L, R, 140, 512);
         std::printf ("  nivel de 18 a 20 s: %.1f dB\n", rmsDb (L, (size_t) (sr * 18)));
         CHECK (rmsDb (L, (size_t) (sr * 18)) < -80, "la cola no se apaga");
@@ -296,7 +320,6 @@ int main()
         {
             Params q = p; q.revDuck = duck; VocalChain ch; ch.prepare (sr, 512);
             std::vector<float> L = base, R = base; run (ch, q, L, R, 120, 512);
-            for (size_t i = 0; i < L.size(); ++i) { L[i] -= base[i > 71 ? i - 71 : 0] * 0.0f; }
             return std::make_pair (rmsDb (L, (size_t) (sr * 1), (size_t) (sr * 2.5)), rmsDb (L, (size_t) (sr * 3.5), (size_t) (sr * 5)));
         };
         auto [v0, t0] = wetDuring (0.0f);
@@ -311,14 +334,14 @@ int main()
     std::printf ("[14] CPU con ROA espacial\n");
     {
         auto v = makeVoice (sr, 30.0);
-        Params p = presets[6].p;
+        Params p = pRoa.p;
         VocalChain ch; ch.prepare (sr, 512);
         std::vector<float> L = v.sig, R = v.sig;
         const auto t0 = std::chrono::steady_clock::now();
         run (ch, p, L, R, 140, 512);
         const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
-        std::printf ("  %s: 30 s de audio en %.2f s (%.1f %% de un núcleo)\n", presets[6].name.c_str(), secs, 100.0 * secs / 30.0);
-        CHECK (secs < 6.0, "demasiada CPU");
+        std::printf ("  %s: 30 s de audio en %.2f s (%.1f %% de un núcleo)\n", pRoa.name.c_str(), secs, 100.0 * secs / 30.0);
+        CHECK (secs < kCpuLimitSecs, "demasiada CPU");
     }
 
 
@@ -356,7 +379,7 @@ int main()
         std::printf ("  latencia declarada %d, medida %zu\n", ch.getLatencySamples(), idx - 1000);
         CHECK ((int) (idx - 1000) == ch.getLatencySamples(), "latencia del doblador mal declarada");
         auto v = makeVoice (sr, 6.0);
-        Params q = presets[0].p; q.dblOn = true; q.dblMix = 0.5f; q.dblFormant = -4.0f; q.dblOctave = 1;
+        Params q = pLead.p; q.dblOn = true; q.dblMix = 0.5f; q.dblFormant = -4.0f; q.dblOctave = 1;
         VocalChain c2; c2.prepare (sr, 512); std::vector<float> A = v.sig, B = v.sig; run (c2, q, A, B, 120, 333, true);
         bool fin = true; for (size_t i = 0; i < A.size(); ++i) fin &= std::isfinite (A[i]) && std::isfinite (B[i]);
         std::printf ("  pico con doblador (octava abajo, formante -4): %.2f dBFS, nivel doblador %.2f\n", gainToDb (std::max (peakOf (A), peakOf (B))), c2.getMeters().doublerPeak);

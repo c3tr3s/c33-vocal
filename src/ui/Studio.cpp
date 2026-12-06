@@ -4,7 +4,7 @@ namespace c33ui
 {
 namespace
 {
-    const juce::Colour teal { 0xff4fd6c8 };
+    const juce::Colour teal = col::studio;
 
     juce::File rendersFolder()
     {
@@ -117,10 +117,12 @@ void StudioPanel::loadCapture()
     if (on >= 0) { selA = on; selB = c33::findPhraseEnd (cap, sr, on); }
     else { selA = 0; selB = (long long) cap.size(); }
     lastHash = -1.0f;
+    ++dataVersion;
 }
 
 void StudioPanel::render()
 {
+    ++dataVersion;
     if (cap.empty()) { clip = {}; repaint(); return; }
     auto f = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
     c33::PreReverbSettings s;
@@ -243,6 +245,36 @@ float StudioPanel::Wave::xAtSample (double s) const
     return (float) ((s - (double) from) / (double) (to - from)) * (float) getWidth();
 }
 
+void StudioPanel::Wave::rebuildPeaks()
+{
+    const int w = std::max (1, getWidth());
+    peaksWidth = w; peaksVersion = owner.dataVersion;
+    capPeaks.assign ((size_t) w, -1.0f);
+    clipPeaks.assign ((size_t) w, -1.0f);
+    capMax = 1.0e-6f;
+    for (float v : owner.cap) capMax = std::max (capMax, std::fabs (v));
+    const long long nCap = (long long) owner.cap.size(), nClip = (long long) owner.clip.L.size();
+    for (int x = 0; x < w; ++x)
+    {
+        const double s0 = sampleAtX ((float) x), s1 = sampleAtX ((float) x + 1);
+        if (s1 >= 0 && s0 < (double) nCap)
+        {
+            float m = 0.0f;
+            for (long long i = std::max (0LL, (long long) s0); i < std::min (nCap, (long long) s1 + 1); ++i)
+                m = std::max (m, std::fabs (owner.cap[(size_t) i]));
+            capPeaks[(size_t) x] = m;
+        }
+        const double c0 = s0 - (double) owner.clip.startOffset, c1 = s1 - (double) owner.clip.startOffset;
+        if (nClip > 0 && c1 >= 0 && c0 < (double) nClip)
+        {
+            float m = 0.0f;
+            for (long long i = std::max (0LL, (long long) c0); i < std::min (nClip, (long long) c1 + 1); ++i)
+                m = std::max (m, std::fabs (owner.clip.L[(size_t) i]));
+            clipPeaks[(size_t) x] = m;
+        }
+    }
+}
+
 void StudioPanel::Wave::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat();
@@ -260,7 +292,7 @@ void StudioPanel::Wave::paint (juce::Graphics& g)
         return;
     }
     const float mid = r.getCentreY(), h = r.getHeight() * 0.42f;
-    float peak = 1.0e-6f; for (float v : owner.cap) peak = std::max (peak, std::fabs (v));
+    if (peaksWidth != getWidth() || peaksVersion != owner.dataVersion) rebuildPeaks();
 
     // rejilla de compases
     if (owner.hasPpq)
@@ -296,16 +328,13 @@ void StudioPanel::Wave::paint (juce::Graphics& g)
     if (! owner.clip.empty())
     {
         juce::Path p;
-        const int w = (int) r.getWidth();
+        const int w = (int) clipPeaks.size();
         const size_t n = owner.clip.L.size();
         bool started = false;
         for (int x = 0; x < w; ++x)
         {
-            const double s0 = sampleAtX ((float) x) - (double) owner.clip.startOffset, s1 = sampleAtX ((float) x + 1) - (double) owner.clip.startOffset;
-            if (s1 < 0 || s0 >= (double) n) continue;
-            float m = 0.0f;
-            for (long long i = std::max (0LL, (long long) s0); i < std::min ((long long) n, (long long) s1 + 1); ++i)
-                m = std::max (m, std::fabs (owner.clip.L[(size_t) i]));
+            const float m = clipPeaks[(size_t) x];
+            if (m < 0.0f) continue;
             if (! started) { p.startNewSubPath ((float) x, mid); started = true; }
             p.lineTo ((float) x, mid - m * h);
         }
@@ -322,15 +351,11 @@ void StudioPanel::Wave::paint (juce::Graphics& g)
 
     // la voz capturada
     g.setColour (col::text.withAlpha (0.85f));
-    const int w = (int) r.getWidth();
-    for (int x = 0; x < w; ++x)
+    for (int x = 0; x < (int) capPeaks.size(); ++x)
     {
-        const double s0 = sampleAtX ((float) x), s1 = sampleAtX ((float) x + 1);
-        if (s1 < 0 || s0 >= (double) owner.cap.size()) continue;
-        float m = 0.0f;
-        for (long long i = std::max (0LL, (long long) s0); i < std::min ((long long) owner.cap.size(), (long long) s1 + 1); ++i)
-            m = std::max (m, std::fabs (owner.cap[(size_t) i]));
-        const float hh = m / peak * h;
+        const float m = capPeaks[(size_t) x];
+        if (m < 0.0f) continue;
+        const float hh = m / capMax * h;
         g.drawVerticalLine (x, mid - hh, mid + hh);
     }
 

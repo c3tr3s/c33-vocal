@@ -15,7 +15,9 @@ Ver `ARCHITECTURE.md`. El DSP vive en `src/dsp/` (header-only, sin JUCE) y se pr
 La interfaz y el wrapper JUCE están en `src/` y `src/ui/`.
 
 ## Flujo de trabajo
-1. Cambiar DSP → `g++ -std=c++17 -O2 -o build-test/test_chain tests/test_chain.cpp && ./build-test/test_chain` (debe decir TODO OK).
+1. Cambiar DSP → `INC="-I/home/claude/deps/signalsmith-stretch/include -I/home/claude/deps/linear/include"` y
+   `g++ -std=c++17 -O2 $INC -o build-test/test_chain tests/test_chain.cpp && ./build-test/test_chain` (también test_formant y test_macros; deben decir TODO OK).
+   Configurar Linux: `cmake -B build-linux -DJUCE_DIR=/home/claude/deps/JUCE -DSTRETCH_DIR=/home/claude/deps/signalsmith-stretch -DLINEAR_DIR=/home/claude/deps/linear -DC33_BUILD_HOST_TEST=ON`.
 2. Compilar en Linux para comprobar la interfaz: `cmake --build build-linux --target c33_host_test` y ejecutar
    `build-linux/c33_host_test_artefacts/Release/c33_host_test build-linux/shots` (genera capturas PNG de cada vista).
 3. Push a `main` → GitHub Actions compila el VST3 de Windows, pasa pluginval y publica la release `latest`.

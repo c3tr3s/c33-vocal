@@ -28,7 +28,11 @@ public:
     private:
         double sampleAtX (float x) const;
         float xAtSample (double s) const;
+        void rebuildPeaks();               // picos por píxel: solo cuando cambia captura, clip o tamaño
         StudioPanel& owner;
+        std::vector<float> capPeaks, clipPeaks;   // máximo |x| por columna (clipPeaks < 0: sin clip en esa columna)
+        float capMax = 1.0e-6f;
+        int peaksWidth = -1; unsigned peaksVersion = ~0u;
         int dragMode = 0;          // 1 borde izq, 2 borde der, 3 nueva selección
         long long anchor = 0;
     };
@@ -68,6 +72,7 @@ private:
     long long selA = 0, selB = 0;
     c33::PreReverbClip clip;
     long long padSamples = 0;
+    unsigned dataVersion = 0;            // sube cuando cambia la captura o el render (invalida los picos)
     float lastHash = -1.0f; int renderCountdown = -1;
     int lastState = -1;
     juce::Rectangle<int> infoArea;

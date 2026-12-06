@@ -70,6 +70,7 @@ SpectrumEq::SpectrumEq (C33VocalProcessor& p) : Visual (p)
     for (int i = 0; i < fftSize; ++i)
         window[(size_t) i] = 0.5f - 0.5f * std::cos (2.0f * juce::MathConstants<float>::pi * (float) i / (float) (fftSize - 1));
     fftBuf.resize (fftSize);
+    otherBuf.resize (fftSize);
     cbuf.resize (fftSize);
     preDb.assign (numBins, -120.0f);
     postDb.assign (numBins, -120.0f);
@@ -80,9 +81,8 @@ void SpectrumEq::computeSpectrum (AudioTap& tapA, AudioTap* tapB, std::vector<fl
     tapA.readLatest (fftBuf.data(), fftSize);
     if (tapB != nullptr)
     {
-        std::vector<float> other ((size_t) fftSize);
-        tapB->readLatest (other.data(), fftSize);
-        for (int i = 0; i < fftSize; ++i) fftBuf[(size_t) i] = 0.5f * (fftBuf[(size_t) i] + other[(size_t) i]);
+        tapB->readLatest (otherBuf.data(), fftSize);
+        for (int i = 0; i < fftSize; ++i) fftBuf[(size_t) i] = 0.5f * (fftBuf[(size_t) i] + otherBuf[(size_t) i]);
     }
     for (int i = 0; i < fftSize; ++i) cbuf[(size_t) i] = { fftBuf[(size_t) i] * window[(size_t) i], 0.0f };
     fft (cbuf);
@@ -102,6 +102,7 @@ void SpectrumEq::update()
     if (proc.getSampleRate() <= 0) return;
     computeSpectrum (proc.tapPre, nullptr, preDb);
     computeSpectrum (proc.tapPostL, &proc.tapPostR, postDb);
+    ensureCurve();
     repaint();
 }
 
@@ -139,24 +140,42 @@ std::array<SpectrumEq::Node, 10> SpectrumEq::nodes() const
     return ns;
 }
 
-float SpectrumEq::eqResponseDb (double hz) const
+void SpectrumEq::ensureCurve()
 {
-    if (! paramB (ParamID::eqOn)) return 0.0f;
     const double sr = proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0;
+    const int steps = std::max (1, (int) plot().getWidth());
+    std::array<float, 14> key {};
+    key[0] = param (ParamID::eqOn); key[1] = param (ParamID::hpf);
+    for (int b = 0; b < 10; ++b) key[(size_t) b + 2] = param (ParamID::eq[b]);
+    key[12] = (float) sr; key[13] = (float) steps;
+    if (key == curveKey && (int) curveDb.size() == steps + 1) return;
+    curveKey = key;
+
     using c33::FilterType; using c33::makeBiquad; namespace m = c33::map;
-    float db = 0.0f;
-    const int hpf = paramI (ParamID::hpf);
-    if (hpf > 0)
+    std::array<c33::BiquadCoeffs, 12> cs {};
+    int n = 0;
+    if (paramB (ParamID::eqOn))
     {
-        db += biquadMagDb (makeBiquad (FilterType::HighPass, sr, m::hpfHz (hpf), 0.5412), hz, sr);
-        db += biquadMagDb (makeBiquad (FilterType::HighPass, sr, m::hpfHz (hpf), 1.3066), hz, sr);
+        const int hpf = paramI (ParamID::hpf);
+        if (hpf > 0)
+        {
+            cs[(size_t) n++] = makeBiquad (FilterType::HighPass, sr, m::hpfHz (hpf), 0.5412);
+            cs[(size_t) n++] = makeBiquad (FilterType::HighPass, sr, m::hpfHz (hpf), 1.3066);
+        }
+        for (int b = 0; b < m::colorBands; ++b)
+        {
+            const float g = param (ParamID::eq[b]);
+            if (std::fabs (g) > 0.01f) cs[(size_t) n++] = m::colorCoeffs (b, g, sr);
+        }
     }
-    for (int b = 0; b < m::colorBands; ++b)
+    curveDb.assign ((size_t) steps + 1, 0.0f);   // solo cuando cambia algo (no es hilo de audio)
+    for (int i = 0; i <= steps; ++i)
     {
-        const float g = param (ParamID::eq[b]);
-        if (std::fabs (g) > 0.01f) db += biquadMagDb (m::colorCoeffs (b, g, sr), hz, sr);
+        const double hz = hzForX (plot().getX() + (float) i);
+        float db = 0.0f;
+        for (int k = 0; k < n; ++k) db += biquadMagDb (cs[(size_t) k], hz, sr);
+        curveDb[(size_t) i] = db;
     }
-    return db;
 }
 
 void SpectrumEq::paint (juce::Graphics& g)
@@ -164,6 +183,7 @@ void SpectrumEq::paint (juce::Graphics& g)
     drawFrame (g, col::eq);
     const auto p = plot();
     const double sr = proc.getSampleRate() > 0 ? proc.getSampleRate() : 48000.0;
+    ensureCurve();
 
     // rejilla
     g.setFont (font (10.5f));
@@ -200,8 +220,8 @@ void SpectrumEq::paint (juce::Graphics& g)
             float v = -120.0f;
             for (int b = b0; b <= std::max (b0, b1); ++b) v = std::max (v, d[(size_t) b]);
             const float y = yForSpectrum (v);
-            if (i == 0) path.startNewSubPath (x, closed ? p.getBottom() : y);
-            if (i == 0 && closed) path.lineTo (x, y); else path.lineTo (x, y);
+            if (i == 0) { path.startNewSubPath (x, closed ? p.getBottom() : y); if (closed) path.lineTo (x, y); }
+            else path.lineTo (x, y);
         }
         if (closed) { path.lineTo (p.getRight(), p.getBottom()); path.closeSubPath(); }
         return path;
@@ -220,11 +240,11 @@ void SpectrumEq::paint (juce::Graphics& g)
     // curva de EQ
     {
         juce::Path curve;
-        const int steps = (int) p.getWidth();
+        const int steps = (int) curveDb.size() - 1;
         for (int i = 0; i <= steps; ++i)
         {
             const float x = p.getX() + (float) i;
-            const float y = juce::jlimit (p.getY(), p.getBottom(), yForDb (eqResponseDb (hzForX (x))));
+            const float y = juce::jlimit (p.getY(), p.getBottom(), yForDb (curveDb[(size_t) i]));
             if (i == 0) curve.startNewSubPath (x, y); else curve.lineTo (x, y);
         }
         juce::Path fill (curve);
@@ -447,7 +467,7 @@ void CompressorCurve::paint (juce::Graphics& g)
     g.setColour (col::text);
     g.fillEllipse (px (lvl) - 5, py (outLvl) - 5, 10, 10);
     if (on)
-        drawLabel (g, juce::String (c.ratio, 0) + ":1", { sq.getRight() - 44, sq.getY() + 2, 42, 14 }, col::dyn, 11.0f, juce::Justification::centredRight);
+        drawLabel (g, juce::String (juce::roundToInt (c.ratio)) + ":1", { sq.getRight() - 44, sq.getY() + 2, 42, 14 }, col::dyn, 11.0f, juce::Justification::centredRight);
 }
 
 //==============================================================================
@@ -518,10 +538,12 @@ void DelayTaps::paint (juce::Graphics& g)
 
     for (int b = 0; b <= 8; ++b)
     {
-        g.setColour (b % 4 == 0 ? col::edge.brighter (0.3f) : col::grid);
+        const bool barStart = b % 4 == 0;
+        g.setColour (barStart ? col::edge.brighter (0.3f) : col::grid);
         g.drawVerticalLine ((int) xT (b * beat), area.getY(), area.getBottom());
-        drawLabel (g, b % 4 == 0 ? utf8 ("compás ") + juce::String (b / 4 + 1) : juce::String (b % 4 + 1),
-                   juce::Rectangle<float> (xT (b * beat) - 30, axis.getY(), 60, 14).constrainedWithin (axis.withX (area.getX()).withWidth (area.getWidth())), col::textDim, 10.0f);
+        if (b == 8) break;
+        // tiempos 1-2-3-4 de cada compás; el 1 resaltado
+        drawLabel (g, juce::String (b % 4 + 1), { xT (b * beat) + 3, axis.getY(), 16, 14 }, barStart ? col::space : col::textDim, 10.5f, juce::Justification::centredLeft);
     }
     const float mid = area.getCentreY();
     g.setColour (col::edge);
@@ -555,7 +577,7 @@ void DelayTaps::paint (juce::Graphics& g)
 
     const char* names[] = { "1/4", "1/8", "1/8 .", "1/16", "1/4 .", "1/2" };
     drawLabel (g, utf8 ("Eco cada ") + names[juce::jlimit (0, 5, div)] + " = " + juce::String ((int) (T * 1000.0)) + " ms a "
-                   + juce::String (bpm, 0) + " BPM", top, col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
+                   + juce::String (juce::roundToInt (bpm)) + " BPM  ·  2 compases", top, col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
     if (! on) drawLabel (g, "DELAY APAGADO", area, col::textDim, 13.0f);
 }
 
@@ -769,30 +791,149 @@ void CleanMeters::paint (juce::Graphics& g)
     bar ("Aspereza", utf8 ("Suaviza la dureza del micro (2,5-4,2 kHz) solo cuando aparece"), harsh, 12.0f, false, col::bandPres);
 }
 
-void TubeCurve::paint (juce::Graphics& g)
+//==============================================================================
+void DoublerVisual::update()
 {
-    drawFrame (g, col::pre);
-    auto area = getLocalBounds().toFloat().reduced (12.0f);
-    auto top = area.removeFromTop (18);
-    const float tube = paramB (ParamID::preOn) ? param (ParamID::tube) : 0.0f;
-    drawLabel (g, utf8 ("Tube: redondea la onda y añade calidez"), top, col::textDim.brighter (0.2f), 11.0f, juce::Justification::centredLeft);
+    const float v = paramB (ParamID::dblOn) ? juce::Decibels::gainToDecibels (proc.meterDoubler.load(), -60.0f) : -60.0f;
+    level = v > level ? v : level - 1.5f;
+    if (v >= hold) { hold = v; holdCounter = 40; }
+    else if (--holdCounter <= 0) hold = std::max (-60.0f, hold - 0.8f);
+    repaint();
+}
 
-    // una onda de voz antes (gris) y después (naranja)
-    juce::Path dry, wet;
-    const float d = 1.0f + 2.5f * tube * 2.0f, bias = 0.18f;
-    for (int i = 0; i <= 240; ++i)
+void DoublerVisual::paint (juce::Graphics& g)
+{
+    drawFrame (g, col::doubler);
+    const bool on = paramB (ParamID::dblOn);
+    const auto ac = on ? col::doubler : col::textDim;
+    auto area = getLocalBounds().toFloat().reduced (14.0f, 10.0f);
+
+    // medidor vertical a la derecha
+    auto meterCol = area.removeFromRight (44);
+    area.removeFromRight (14);
+    // sobres: izquierda = voces, derecha = formantes
+    auto voices = area.removeFromLeft (area.getWidth() * 0.5f - 8.0f);
+    area.removeFromLeft (16);
+    auto env = area;
+
+    const float detune = param (ParamID::dblDetune), mix = param (ParamID::dblMix), delayMs = param (ParamID::dblDelay);
+    const float formant = param (ParamID::dblFormant);
+    const int oct = paramI (ParamID::dblOctave);
+
+    //---- voces
     {
-        const float t = (float) i / 240.0f;
-        const float x = 0.9f * std::sin (juce::MathConstants<float>::twoPi * 2.0f * t) * (0.6f + 0.4f * std::sin (juce::MathConstants<float>::pi * t));
-        const float w = (std::tanh (d * x + bias) - std::tanh (bias)) / std::tanh (d) ;
-        const float y = x + tube * (w - x);
-        const float px = area.getX() + area.getWidth() * t;
-        if (i == 0) { dry.startNewSubPath (px, area.getCentreY() - x * area.getHeight() * 0.45f); wet.startNewSubPath (px, area.getCentreY() - y * area.getHeight() * 0.45f); }
-        else        { dry.lineTo (px, area.getCentreY() - x * area.getHeight() * 0.45f);          wet.lineTo (px, area.getCentreY() - y * area.getHeight() * 0.45f); }
+        drawLabel (g, "Las voces", voices.removeFromTop (18), col::textDim.brighter (0.2f), 11.5f, juce::Justification::centredLeft);
+        auto foot = voices.removeFromBottom (18);
+        const float cx = voices.getCentreX(), colGap = voices.getWidth() * 0.31f;
+        const float xs[3] = { cx - colGap, cx, cx + colGap };
+        const float maxH = voices.getHeight() - 48.0f;
+        const float base = voices.getBottom() - 4.0f;
+        const juce::String octTxt = oct == 1 ? utf8 ("  ·  -1 oct") : (oct == 2 ? utf8 ("  ·  +1 oct") : juce::String());
+        const juce::String dt = juce::String (detune, 1);
+
+        g.setColour (col::grid);
+        g.drawHorizontalLine ((int) base, voices.getX(), voices.getRight());
+        for (int v = 0; v < 3; ++v)
+        {
+            const bool centre = v == 1;
+            const float h = centre ? maxH : maxH * (0.22f + 0.78f * std::sqrt (mix));
+            const float w = centre ? 34.0f : 28.0f;
+            const auto c = centre ? col::text : ac;
+            juce::Rectangle<float> bar (xs[v] - w * 0.5f, base - h, w, h);
+            // ondas que salen de las voces laterales
+            if (! centre)
+                for (int k = 1; k <= 2; ++k)
+                {
+                    g.setColour (c.withAlpha (on ? 0.20f / (float) k : 0.06f));
+                    g.drawRoundedRectangle (bar.expanded ((float) k * 7.0f, (float) k * 3.5f), 10.0f, 1.2f);
+                }
+            g.setColour (c.withAlpha (centre ? 0.9f : (on ? 0.75f : 0.3f)));
+            g.fillRoundedRectangle (bar, 8.0f);
+
+            const juce::String top = centre ? utf8 ("TU VOZ") : (v == 0 ? "+" + dt + " ct" : "-" + dt + " ct");
+            drawLabel (g, top, { xs[v] - 60, bar.getY() - 40, 120, 20 }, centre ? col::text : ac, centre ? 13.0f : 17.0f);
+            drawLabel (g, centre ? utf8 ("sin tocar") : (v == 0 ? utf8 ("izquierda") : utf8 ("derecha")) + octTxt,
+                       { xs[v] - 80, bar.getY() - 21, 160, 16 }, col::textDim, 11.0f);
+        }
+        const juce::String late = utf8 ("L  ·  +") + juce::String (juce::roundToInt (delayMs)) + " ms";
+        drawLabel (g, late, foot.removeFromLeft (voices.getWidth() / 3.0f), col::textDim, 11.0f);
+        drawLabel (g, "C", foot.removeFromLeft (voices.getWidth() / 3.0f), col::textDim, 11.0f);
+        drawLabel (g, utf8 ("R  ·  +") + juce::String (juce::roundToInt (delayMs)) + " ms", foot, col::textDim, 11.0f);
     }
-    g.setColour (col::textDim.withAlpha (0.5f));
-    g.strokePath (dry, juce::PathStrokeType (1.4f));
-    g.setColour (col::pre);
-    g.strokePath (wet, juce::PathStrokeType (2.4f));
+
+    //---- envolvente de formantes
+    {
+        drawLabel (g, utf8 ("Formantes: antes y después"), env.removeFromTop (18), col::textDim.brighter (0.2f), 11.5f, juce::Justification::centredLeft);
+        auto axis = env.removeFromBottom (16);
+        const auto plotR = env.reduced (4.0f, 6.0f);
+        auto xF = [&] (double hz) { return plotR.getX() + plotR.getWidth() * (float) (std::log (hz / 100.0) / std::log (80.0)); };
+        auto envDb = [] (double hz, double ratio)
+        {
+            // tres formantes de una vocal "a" (Hz) con su anchura en octavas
+            const double f[3] = { 650.0, 1250.0, 2700.0 }, a[3] = { 1.0, 0.8, 0.55 }, bw[3] = { 0.30, 0.32, 0.36 };
+            double v = 0.0;
+            for (int k = 0; k < 3; ++k)
+            {
+                const double d = std::log2 (hz / (f[k] * ratio)) / bw[k];
+                v += a[k] * std::exp (-0.5 * d * d);
+            }
+            return v - 0.12 * std::log2 (hz / 300.0);   // caída suave hacia agudos
+        };
+        const double ratio = std::pow (2.0, (double) formant / 12.0);
+        auto yOf = [&] (double v) { return plotR.getBottom() - plotR.getHeight() * (float) juce::jlimit (0.0, 1.0, 0.08 + 0.78 * v); };
+
+        g.setColour (col::grid);
+        for (double hz : { 200.0, 500.0, 1000.0, 2000.0, 5000.0 })
+        {
+            g.drawVerticalLine ((int) xF (hz), plotR.getY(), plotR.getBottom());
+            drawLabel (g, hz >= 1000 ? juce::String ((int) (hz / 1000)) + "k" : juce::String ((int) hz),
+                       { xF (hz) - 20, axis.getY(), 40, 14 }, col::textDim, 10.0f);
+        }
+        juce::Path before, after;
+        const int steps = 160;
+        for (int i = 0; i <= steps; ++i)
+        {
+            const double hz = 100.0 * std::pow (80.0, (double) i / steps);
+            const float x = xF (hz);
+            if (i == 0) { before.startNewSubPath (x, yOf (envDb (hz, 1.0))); after.startNewSubPath (x, yOf (envDb (hz, ratio))); }
+            else        { before.lineTo (x, yOf (envDb (hz, 1.0)));          after.lineTo (x, yOf (envDb (hz, ratio))); }
+        }
+        juce::Path fill (after);
+        fill.lineTo (plotR.getRight(), plotR.getBottom()); fill.lineTo (plotR.getX(), plotR.getBottom()); fill.closeSubPath();
+        g.setColour (ac.withAlpha (on ? 0.20f : 0.07f)); g.fillPath (fill);
+        g.setColour (col::textDim.withAlpha (0.8f)); g.strokePath (before, juce::PathStrokeType (1.8f));
+        g.setColour (ac); g.strokePath (after, juce::PathStrokeType (2.6f));
+
+        const juce::String fTxt = (formant > 0.05f ? "+" : "") + juce::String (formant, 1) + " st";
+        const juce::String what = formant < -0.05f ? utf8 ("voz más grande y grave") : (formant > 0.05f ? utf8 ("voz más fina") : utf8 ("sin cambio"));
+        drawLabel (g, fTxt + "  ·  " + what, juce::Rectangle<float> (plotR.getRight() - 250, plotR.getY() - 2, 250, 16),
+                   ac, 12.5f, juce::Justification::centredRight);
+        // leyenda
+        g.setColour (col::textDim.withAlpha (0.8f)); g.fillRoundedRectangle (plotR.getX() + 6, plotR.getY() + 5, 12, 4, 2.0f);
+        drawLabel (g, "Antes", { plotR.getX() + 22, plotR.getY() - 2, 50, 16 }, col::textDim, 10.5f, juce::Justification::centredLeft);
+        g.setColour (ac); g.fillRoundedRectangle (plotR.getX() + 76, plotR.getY() + 5, 12, 4, 2.0f);
+        drawLabel (g, utf8 ("Después"), { plotR.getX() + 92, plotR.getY() - 2, 60, 16 }, ac, 10.5f, juce::Justification::centredLeft);
+    }
+
+    //---- medidor
+    {
+        drawLabel (g, "DOBLES", meterCol.removeFromTop (18), col::textDim, 10.5f);
+        auto dbR = meterCol.removeFromBottom (18);
+        drawLabel (g, on ? juce::String (juce::roundToInt (hold)) + " dB" : juce::String ("--"), dbR, col::text, 11.0f);
+        auto bar = meterCol.withSizeKeepingCentre (18.0f, meterCol.getHeight());
+        g.setColour (col::track); g.fillRoundedRectangle (bar, 5.0f);
+        const float frac = juce::jlimit (0.0f, 1.0f, (level + 60.0f) / 60.0f);
+        g.setColour (ac);
+        g.fillRoundedRectangle (bar.withTop (bar.getBottom() - bar.getHeight() * frac), 5.0f);
+        const float hy = bar.getBottom() - bar.getHeight() * juce::jlimit (0.0f, 1.0f, (hold + 60.0f) / 60.0f);
+        g.setColour (col::text); g.fillRect (bar.getX() - 2, hy - 1, bar.getWidth() + 4, 2.0f);
+    }
+
+    if (! on)
+    {
+        const auto pill = getLocalBounds().toFloat().withSizeKeepingCentre (230, 30);
+        g.setColour (col::bg.withAlpha (0.85f)); g.fillRoundedRectangle (pill, 15.0f);
+        drawLabel (g, "DOBLADOR APAGADO", pill, col::textDim, 13.0f);
+    }
 }
 }

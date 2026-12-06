@@ -47,10 +47,11 @@ private:
     float yForDb (float db) const;
     float dbForY (float y) const;
     float yForSpectrum (float db) const;
-    float eqResponseDb (double hz) const;
+    void ensureCurve();   // recalcula la curva de EQ solo si cambió un parámetro, la frecuencia de muestreo o el ancho
     juce::Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced (10.0f, 8.0f).withTrimmedBottom (14.0f); }
 
-    std::vector<float> window, fftBuf, preDb, postDb;
+    std::vector<float> window, fftBuf, otherBuf, preDb, postDb, curveDb;
+    std::array<float, 14> curveKey {};
     std::vector<std::complex<float>> cbuf;
     int hover = -1, dragging = -1;
 };
@@ -151,12 +152,15 @@ private:
 // Colores de las 10 bandas del EQ de color (de cálidos a fríos)
 juce::Colour bandColour (int band);
 
-// Curva del tube (preamp)
-class TubeCurve final : public Visual
+//==============================================================================
+// Doblador: voz seca al centro, dos voces L/R con su detune, envolvente de formantes antes/después y nivel
+class DoublerVisual final : public Visual
 {
 public:
     using Visual::Visual;
-    void update() override { repaint(); }
+    void update() override;
     void paint (juce::Graphics&) override;
+private:
+    float level = -60.0f, hold = -60.0f; int holdCounter = 0;
 };
 }

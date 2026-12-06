@@ -64,7 +64,7 @@ public:
         comp.prepare (sr); parComp.prepare (sr); deesser.prepare (sr); gate.prepare (sr); limiter.prepare (sr);
         colorEq.prepare (sr); optoComp.prepare (sr); leveler.prepare (sr);
         roomBand.prepare (sr, 250.0, 1.0, -3.0f); harshBand.prepare (sr, 3300.0, 1.4, -10.0f); voiceBoost.prepare (sr);
-        reverb.prepare (sr); delay.prepare (sr); doubler.prepare (sr);
+        reverb.prepare (sr); delay.prepare (sr); widthVoices.prepare (sr);
         dc.prepare (sr);
         flavorLevel.prepare (sr);
         duckEnv.prepare (sr, 8.0, 280.0);
@@ -79,7 +79,7 @@ public:
         comp.reset(); parComp.reset(); deesser.reset(); gate.reset(); limiter.reset();
         colorEq.reset(); optoComp.reset(); leveler.reset(); roomBand.reset(); harshBand.reset(); voiceBoost.reset();
         dbl.reset(); dblDryL.reset(); dblDryR.reset(); dblMixRamp = {};
-        reverb.reset(); delay.reset(); doubler.reset();
+        reverb.reset(); delay.reset(); widthVoices.reset();
         tubeSat.reset(); tapeSat.reset(); flavSat.reset();
         for (auto* s : { &sTube, &sTape, &sPar })
             s->initialised = false;
@@ -138,9 +138,8 @@ private:
             if (p.preOn && tubeAmt > 0.001f)
             {
                 const float d = 1.0f + 2.5f * tubeAmt;
-                const float bias = 0.18f;
-                const float wl = (tubeSat.process (d * l + bias, 0) - std::tanh (bias)) / d;
-                const float wr = (tubeSat.process (d * r + bias, 1) - std::tanh (bias)) / d;
+                const float wl = (tubeSat.process (d * l + kTubeBias, 0) - kTubeBiasTanh) / d;
+                const float wr = (tubeSat.process (d * r + kTubeBias, 1) - kTubeBiasTanh) / d;
                 l += tubeAmt * 0.7f * (wl - l);
                 r += tubeAmt * 0.7f * (wr - r);
             }
@@ -232,12 +231,15 @@ private:
 
             // Ancho estéreo: solo se añade "lado" (L-R) a partir del doblador.
             // En mono el lado desaparece, así que no hay fase ni efecto flanger al sumar.
+            if (widthV > 0.0f)
             {
                 float vL, vR;
-                doubler.process (0.5f * (l + r), vL, vR);
+                widthVoices.process (0.5f * (l + r), vL, vR);
                 const float side = 0.6f * widthV * (vL - vR);
                 l += side; r -= side;
             }
+            else
+                widthVoices.push (0.5f * (l + r));
             L[i] = l; R[i] = r;
             sInL[(size_t) i] = inL; sInR[(size_t) i] = inR;
         }
@@ -291,14 +293,15 @@ private:
 
             // Envíos con ducking (la voz seca baja los efectos mientras suena)
             const float dryMono = 0.5f * (l + r);
-            const float envDb = gainToDb (duckEnv.process (dryMono));
-            const float duckAmount = clamp01 ((envDb + 45.0f) / 25.0f);   // 0 en silencio, 1 con la voz fuerte
+            // 0 en silencio (< -45 dB), 1 con la voz fuerte (> -20 dB); sin logaritmo por debajo de -45 dB
+            const float duckEnvLin = duckEnv.process (dryMono);
+            const float duckAmount = duckEnvLin > 0.0056234133f ? clamp01 ((fastGainToDb (duckEnvLin) + 45.0f) / 25.0f) : 0.0f;
             duckNow = duckAmount;
             float dlL = 0.0f, dlR = 0.0f;
             if (dlyActive)
             {
                 delay.process (dryMono * dlyGain, dlL, dlR);
-                const float dg = dbToGain (-18.0f * dlyDuckV * duckAmount);
+                const float dg = fastDbToGain (-18.0f * dlyDuckV * duckAmount);
                 dlL *= dg; dlR *= dg;
             }
 
@@ -306,7 +309,7 @@ private:
             {
                 float rl, rr;
                 reverb.process (dryMono * revGain + 0.5f * (dlL + dlR) * dlyToRevV, rl, rr);
-                const float dg = dbToGain (-24.0f * revDuckV * duckAmount);
+                const float dg = fastDbToGain (-24.0f * revDuckV * duckAmount);
                 l += rl * dg; r += rr * dg;
             }
             l += dlL; r += dlR;
@@ -329,7 +332,7 @@ private:
     {
         inGain.setTarget (dbToGain (std::clamp (p.inputDb, -24.0f, 24.0f)), n);
         outGain.setTarget (dbToGain (std::clamp (p.outputDb, -24.0f, 12.0f)), n);
-        limiter.ceiling = dbToGain (std::clamp (p.ceilingDb, -12.0f, 0.0f));
+        limiter.ceiling = dbToGain (std::clamp (p.ceilingDb, -6.0f, 0.0f));
 
         tubeAmt = sTube.next (clamp01 (p.tube), n, sr);
         tapeAmt = sTape.next (clamp01 (p.tape), n, sr);
@@ -377,7 +380,7 @@ private:
         if (std::fabs (p.deessFreq - lastDeessFreq) > 1.0f) { deesser.setFreq (std::clamp (p.deessFreq, 3000.0f, 11000.0f)); lastDeessFreq = p.deessFreq; }
 
         // Puerta
-        gate.thresholdDb = std::clamp (p.gateThrDb, -80.0f, -10.0f);
+        gate.thresholdDb = std::clamp (p.gateThrDb, -80.0f, -20.0f);
 
         // Tape LP (más tape = algo más oscuro)
         tapeLP.set (makeBiquad (FilterType::LowPass, sr, 18000.0 - 6000.0 * tapeAmt, 0.7071));
@@ -416,6 +419,8 @@ private:
     }
 
     double sr = 48000.0;
+    static constexpr float kTubeBias = 0.18f;
+    float kTubeBiasTanh = std::tanh (kTubeBias);   // constante: se calcula una sola vez
     Biquad hpf1, hpf2, tapeLP, phHP1, phHP2, phLP1, phLP2;
     Compressor comp, parComp; DeEsser deesser; Gate gate; Limiter limiter;
     static constexpr int kChunk = 512;
@@ -425,7 +430,7 @@ private:
     float inPk = 0.0f, outPk = 0.0f, gateMin = 1.0f, dblPk = 0.0f;
     ColorEq colorEq; Compressor optoComp; AutoLeveler leveler; DynamicBand roomBand, harshBand; VoiceGatedBoost voiceBoost;
     bool optoOn = false;
-    Reverb reverb; TempoDelay delay; Doubler doubler;
+    Reverb reverb; TempoDelay delay; WidthVoices widthVoices;
     DcBlocker dc;
     TanhAA tubeSat, tapeSat, flavSat;
     AutoLevel flavorLevel;

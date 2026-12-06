@@ -33,17 +33,20 @@ struct Compressor
     // detector = max(|L|,|R|). Devuelve la ganancia lineal a aplicar
     inline float process (float detector)
     {
-        float lvl = detector;
+        // log/exp por polinomio (Basics.h); en modo RMS el nivel en dB sale directo de la potencia (sin sqrt)
+        float lvlDb;
         if (rmsMode)
         {
             rms = detector * detector + rmsCoef * (rms - detector * detector);
-            lvl = std::sqrt (rms) * 1.4142f;
+            lvlDb = 3.0102999f * fastLog2 (std::max (2.0f * rms, 1.0e-18f));
         }
-        const float xL = staticReduction (gainToDb (lvl));
+        else
+            lvlDb = fastGainToDb (detector);
+        const float xL = staticReduction (lvlDb);
         const float c = xL > yL ? aA : aR;
         yL = xL + c * (yL - xL);
         grDb = yL;
-        return dbToGain (makeup - yL);
+        return fastDbToGain (makeup - yL);
     }
 };
 
@@ -85,19 +88,23 @@ struct DeEsser
         const float hi = envHigh.process (detectHP.process (mono, 0));
         const float full = envFull.process (mono);
 
-        // Las eses tienen tanta energía arriba como en total; las vocales, mucha menos
-        const float relDb = gainToDb (hi) - gainToDb (full);
+        // Las eses tienen tanta energía arriba como en total; las vocales, mucha menos.
+        // Solo se calcula el logaritmo cuando hay señal (> -55 dB); log/exp por polinomio (Basics.h).
         const float thresh = -4.0f - 10.0f * amount;        // de -4 a -14 dB
         const float maxRed = 4.0f + 10.0f * amount;         // de 4 a 14 dB
         float target = 0.0f;
-        if (gainToDb (full) > -55.0f && relDb > thresh)
-            target = std::min ((relDb - thresh) * (1.0f + 2.0f * amount), maxRed);
+        if (full > 0.0017782794f)                           // -55 dB
+        {
+            const float relDb = 6.0205999f * fastLog2 (std::max (hi, 1.0e-9f) / full);
+            if (relDb > thresh)
+                target = std::min ((relDb - thresh) * (1.0f + 2.0f * amount), maxRed);
+        }
 
         const float c = target > smoothGr ? grAtt : grRel;
         smoothGr = target + c * (smoothGr - target);
         grDb = smoothGr;
 
-        const float g = dbToGain (-smoothGr);
+        const float g = fastDbToGain (-smoothGr);
         const float lowL = splitLP.process (l, 0);
         const float lowR = splitLP.process (r, 1);
         l = lowL + g * (l - lowL);
@@ -114,10 +121,13 @@ struct Gate
     float gain = 1.0f, attC = 0.0f, relC = 0.0f, thresholdDb = -50.0f, rangeDb = -30.0f;
     int holdSamples = 0, holdCounter = 0;
     bool open = true;
+    // umbrales en lineal (se recalculan solo si cambian): sin logaritmos por muestra
+    float cachedThrDb = 1.0e9f, cachedRangeDb = 1.0e9f, thrOpen = 0.0f, thrClose = 0.0f, rangeLin = 1.0f;
 
     void prepare (double s)
     {
         sr = s;
+        cachedThrDb = cachedRangeDb = 1.0e9f;
         env.prepare (sr, 0.3, 60.0);
         attC = timeCoef (sr, 1.0);
         relC = timeCoef (sr, 120.0);
@@ -128,14 +138,16 @@ struct Gate
 
     inline float process (float detector)
     {
-        const float lvl = gainToDb (env.process (detector));
-        if (lvl > thresholdDb) { open = true; holdCounter = holdSamples; }
-        else if (lvl < thresholdDb - 4.0f)
+        if (thresholdDb != cachedThrDb) { cachedThrDb = thresholdDb; thrOpen = dbToGain (thresholdDb); thrClose = dbToGain (thresholdDb - 4.0f); }
+        if (rangeDb != cachedRangeDb)   { cachedRangeDb = rangeDb; rangeLin = dbToGain (rangeDb); }
+        const float lvl = env.process (detector);
+        if (lvl > thrOpen) { open = true; holdCounter = holdSamples; }
+        else if (lvl < thrClose)
         {
             if (holdCounter > 0) --holdCounter;
             else open = false;
         }
-        const float target = open ? 1.0f : dbToGain (rangeDb);
+        const float target = open ? 1.0f : rangeLin;
         const float c = target > gain ? attC : relC;
         gain = target + c * (gain - target);
         return gain;
@@ -213,7 +225,7 @@ struct Limiter
             l = std::clamp (l, -ceiling, ceiling);
             r = std::clamp (r, -ceiling, ceiling);
         }
-        grDb = -gainToDb (released);
+        grDb = -fastGainToDb (released);
     }
 };
 } // namespace c33

@@ -23,8 +23,24 @@ struct Allpass
 };
 
 //==============================================================================
+// Oscilador seno por fasor giratorio (una rotación 2x2 por muestra en vez de std::sin).
+// Se renormaliza cada 256 muestras para que la amplitud no derive.
+struct Phasor
+{
+    float c = 1.0f, s = 0.0f, rc = 1.0f, rs = 0.0f;
+    void set (float phase, float inc) { c = std::cos (phase); s = std::sin (phase); rc = std::cos (inc); rs = std::sin (inc); }
+    inline float next()
+    {
+        const float ns = s * rc + c * rs;
+        c = c * rc - s * rs; s = ns;
+        return s;
+    }
+    void renormalise() { const float k = 1.0f / std::sqrt (c * c + s * s); c *= k; s *= k; }
+};
+
+//==============================================================================
 // Reverb FDN de 8 líneas con matriz de Householder
-// Tipos: 0 = Room, 1 = Plate, 2 = Hall
+// Tipos: 0 = Room, 1 = Plate, 2 = Hall, 3 = Espacial (enorme, estilo ROA)
 struct Reverb
 {
     static constexpr int N = 8;
@@ -34,8 +50,8 @@ struct Reverb
     std::array<Allpass, 4> diffusers;
     DelayLine pre;
     Biquad wetHP, wetLP;
-    std::array<float, N> modPhase {};
-    float modInc = 0.0f;
+    std::array<Phasor, N> mod;
+    int modTick = 0;
 
     int type = 1; float size = 0.5f, tone = 0.5f, lowCut = 220.0f, highCut = 9000.0f;
     float modDepth = 6.0f;
@@ -51,8 +67,10 @@ struct Reverb
         pre.prepare ((int) (0.1 * sr));
         const float apMs[4] = { 4.7f, 6.1f, 8.9f, 12.3f };
         for (int i = 0; i < 4; ++i) diffusers[(size_t) i].prepare ((int) (apMs[i] * 0.001 * sr), 0.62f);
-        for (int i = 0; i < N; ++i) modPhase[(size_t) i] = (float) i * 0.785f;
-        modInc = (float) (2.0 * kPi * 0.37 / sr);
+        // línea i: fase inicial i * 0.785 rad, frecuencia 0.37 Hz * (1 + 0.13 i)
+        const float modInc = (float) (2.0 * kPi * 0.37 / sr);
+        for (int i = 0; i < N; ++i) mod[(size_t) i].set ((float) i * 0.785f, modInc * (1.0f + 0.13f * (float) i));
+        modTick = 0;
         dirty = true;
         reset();
     }
@@ -107,13 +125,13 @@ struct Reverb
 
         std::array<float, N> y {};
         float sum = 0.0f;
+        const bool renorm = (++modTick & 255) == 0;
         for (int i = 0; i < N; ++i)
         {
             // modulación lenta para evitar sonido metálico
-            modPhase[(size_t) i] += modInc * (1.0f + 0.13f * (float) i);
-            if (modPhase[(size_t) i] > 6.2831853f) modPhase[(size_t) i] -= 6.2831853f;
-            const float mod = modDepth * std::sin (modPhase[(size_t) i]);
-            float v = lines[(size_t) i].read (lenSamples[(size_t) i] + mod);
+            const float m = modDepth * mod[(size_t) i].next();
+            if (renorm) mod[(size_t) i].renormalise();
+            float v = lines[(size_t) i].read (lenSamples[(size_t) i] + m);
             // amortiguamiento (paso bajo de un polo dentro del bucle)
             dampState[(size_t) i] = v + damp[(size_t) i] * (dampState[(size_t) i] - v);
             v = dampState[(size_t) i] * gains[(size_t) i];
@@ -208,31 +226,38 @@ struct TempoDelay
 };
 
 //==============================================================================
-// Doblador: dos voces con retardo corto modulado, una a cada lado
-struct Doubler
+// Voces de ancho: dos voces con retardo corto modulado, una a cada lado (control ANCHO).
+// No confundir con BackingDoubler (Formant.h), el doblador de formantes.
+struct WidthVoices
 {
     double sr = 48000.0;
     DelayLine dl;
-    float phaseL = 0.0f, phaseR = 1.7f, incL = 0.0f, incR = 0.0f;
+    Phasor lfoL, lfoR;
+    int tick = 0;
 
     void prepare (double s)
     {
         sr = s;
         dl.prepare ((int) (0.05 * sr));
-        incL = (float) (2.0 * kPi * 0.21 / sr);
-        incR = (float) (2.0 * kPi * 0.17 / sr);
+        lfoL.set (0.0f, (float) (2.0 * kPi * 0.21 / sr));
+        lfoR.set (1.7f, (float) (2.0 * kPi * 0.17 / sr));
+        tick = 0;
         reset();
     }
     void reset() { dl.reset(); }
 
+    // Con el ancho a 0 solo se alimenta la línea de retardo (sin lecturas ni LFO), así al subir el ancho
+    // las voces ya tienen audio y no hay chasquido.
+    inline void push (float in) { dl.push (in); }
+
     inline void process (float in, float& vL, float& vR)
     {
         dl.push (in);
-        phaseL += incL; if (phaseL > 6.2831853f) phaseL -= 6.2831853f;
-        phaseR += incR; if (phaseR > 6.2831853f) phaseR -= 6.2831853f;
+        const float a = lfoL.next(), b = lfoR.next();
+        if ((++tick & 255) == 0) { lfoL.renormalise(); lfoR.renormalise(); }
         const float ms = (float) (0.001 * sr);
-        vL = dl.read ((11.0f + 1.2f * std::sin (phaseL)) * ms);
-        vR = dl.read ((17.0f + 1.5f * std::sin (phaseR)) * ms);
+        vL = dl.read ((11.0f + 1.2f * a) * ms);
+        vR = dl.read ((17.0f + 1.5f * b) * ms);
     }
 };
 } // namespace c33

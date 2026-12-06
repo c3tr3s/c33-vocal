@@ -2,6 +2,8 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace c33
@@ -11,6 +13,31 @@ constexpr double kPi = 3.14159265358979323846;
 inline float dbToGain (float db) { return std::pow (10.0f, db * 0.05f); }
 inline float gainToDb (float g)  { return 20.0f * std::log10 (std::max (g, 1.0e-9f)); }
 inline float clamp01 (float v)   { return std::clamp (v, 0.0f, 1.0f); }
+
+// Versiones rápidas para el bucle por muestra (log2/exp2 por polinomio, sin llamadas a libm).
+// Error: < 0.001 dB en gainToDb y < 0.002 dB en dbToGain, muy por debajo de lo audible.
+// Las versiones exactas de arriba se siguen usando a ritmo de bloque.
+inline float fastLog2 (float x)
+{
+    std::uint32_t b; std::memcpy (&b, &x, sizeof b);
+    const float e = (float) ((int) ((b >> 23) & 255u) - 127);
+    b = (b & 0x007fffffu) | 0x3f800000u;                       // mantisa en [1, 2)
+    float m; std::memcpy (&m, &b, sizeof m);
+    const float p = -2.4967738f + m * (4.0283728f + m * (-2.0810602f + m * (0.62881573f + m * -0.079150366f)));
+    return e + p;
+}
+inline float fastExp2 (float x)
+{
+    x = std::clamp (x, -126.0f, 126.0f);
+    const float fl = std::floor (x);
+    const float f = x - fl;
+    const float p = 0.99981196f + f * (0.69683858f + f * (0.22412644f + f * 0.07901994f));
+    std::uint32_t b = (std::uint32_t) ((int) fl + 127) << 23;
+    float s; std::memcpy (&s, &b, sizeof s);
+    return s * p;
+}
+inline float fastGainToDb (float g) { return 6.0205999f * fastLog2 (std::max (g, 1.0e-9f)); }
+inline float fastDbToGain (float db) { return fastExp2 (db * 0.16609640f); }
 
 // Coeficiente de un filtro de un polo para una constante de tiempo en ms
 inline float timeCoef (double sampleRate, double ms)

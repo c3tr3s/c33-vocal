@@ -16,23 +16,26 @@ public:
         gainCoef = timeCoef (sr, 120.0);
         reset();
     }
-    void reset() { ms = 0.0f; gainDb = 0.0f; smoothDb = 0.0f; }
+    void reset() { ms = 0.0f; gainDb = 0.0f; smoothDb = 0.0f; tick = 0; }
 
+    // El nivel (250 ms) cambia muy despacio: el logaritmo del objetivo se calcula solo cada 16 muestras
+    // y la comparación con el umbral de voz (-50 dB) se hace en lineal. El suavizado sigue siendo por muestra.
     float process (float l, float r, float amount)
     {
         const float x = 0.5f * (l * l + r * r);
         ms = x + msCoef * (ms - x);
-        const float lvl = 10.0f * std::log10 (ms + 1.0e-12f);
-        if (lvl > -50.0f)
-            gainDb = std::clamp (-18.0f - lvl, -12.0f, 12.0f);
+        if ((tick++ & 15) == 0 && ms > kVoiceMs)
+            gainDb = std::clamp (-18.0f - 10.0f * std::log10 (ms + 1.0e-12f), -12.0f, 12.0f);
         const float target = gainDb * clamp01 (amount);
         smoothDb = target + gainCoef * (smoothDb - target);
-        return dbToGain (smoothDb);
+        return fastDbToGain (smoothDb);
     }
     float getGainDb() const { return smoothDb; }
 
 private:
+    static constexpr float kVoiceMs = 1.0e-5f - 1.0e-12f;   // -50 dB de potencia media
     float ms = 0.0f, msCoef = 0.0f, gainCoef = 0.0f, gainDb = 0.0f, smoothDb = 0.0f;
+    unsigned tick = 0;
 };
 
 //==============================================================================
@@ -64,13 +67,13 @@ public:
         float target = 0.0f;
         if (a > 0.001f && ef > 1.0e-4f)
         {
-            const float rel = gainToDb (eb) - gainToDb (ef);
+            const float rel = 6.0205999f * fastLog2 (std::max (eb, 1.0e-9f) / ef);   // dB(banda) - dB(total)
             const float thr = baseThr - 6.0f * a;
             target = std::min (std::max (0.0f, (rel - thr) * (0.6f + 0.8f * a)), 3.0f + 9.0f * a);
         }
         const float c = target > gr ? grAtt : grRel;
         gr = target + c * (gr - target);
-        const float g = dbToGain (-gr) - 1.0f;
+        const float g = fastDbToGain (-gr) - 1.0f;
         l += g * bp.process (l, 0);
         r += g * bp.process (r, 1);
     }
@@ -99,21 +102,20 @@ public:
 
     inline void process (float& l, float& r, float presDb, float airDb)
     {
-        const float e = gainToDb (env.process (0.5f * (l + r)));
-        const float voice = clamp01 ((e + 48.0f) / 18.0f);     // 0 en silencio (< -48 dB), 1 con voz (> -30 dB)
-        voiceNow = voice;
+        const float ev = env.process (0.5f * (l + r));
+        // 0 en silencio (< -48 dB), 1 con voz (> -30 dB); por debajo de -48 dB no hace falta el logaritmo
+        const float voice = ev > 0.0039810717f ? clamp01 ((fastGainToDb (ev) + 48.0f) / 18.0f) : 0.0f;
         if (presDb > 0.01f)
         {
-            const float g = dbToGain (presDb * voice) - 1.0f;
+            const float g = fastDbToGain (presDb * voice) - 1.0f;
             l += g * pres.process (l, 0); r += g * pres.process (r, 1);
         }
         if (airDb > 0.01f)
         {
-            const float g = dbToGain (airDb * voice) - 1.0f;
+            const float g = fastDbToGain (airDb * voice) - 1.0f;
             l += g * air.process (l, 0); r += g * air.process (r, 1);
         }
     }
-    float voiceNow = 0.0f;
 
 private:
     Biquad pres, air;
