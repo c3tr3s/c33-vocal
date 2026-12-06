@@ -32,6 +32,9 @@ struct Params
     // FLAVOR
     int flavorMode = 0; float flavorDrive = 0.3f, flavorMix = 0.0f;     // 0 Off, 1 Saturación, 2 Teléfono
     float width = 0.0f; bool mono = false;
+    // DOBLADOR (formantes, estilo Timbaland / Little AlterBoy)
+    bool dblOn = false; float dblFormant = 0.0f, dblDetune = 8.0f; int dblOctave = 0;   // octava: 0 igual, 1 -12, 2 +12
+    float dblLowCut = 150.0f, dblHighCut = 9000.0f, dblMix = 0.35f, dblDelayMs = 15.0f;
     // SPACE
     bool revOn = false; int revType = 1; float revSend = 0.2f, revSize = 0.5f, revTone = 0.5f, revDuck = 0.4f;
     float revLowCut = 220.0f, revHighCut = 9000.0f, duckRelease = 300.0f, dlyToRev = 0.0f;

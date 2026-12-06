@@ -36,7 +36,8 @@ set(C33_SOURCES
     src/PluginEditor.cpp
     src/ui/Components.cpp
     src/ui/Visuals.cpp
-    src/ui/Studio.cpp)
+    src/ui/Studio.cpp
+    src/PresetManager.cpp)
 
 target_sources(C33Vocal PRIVATE ${C33_SOURCES})
 
